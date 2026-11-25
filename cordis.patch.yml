@@ -92,8 +92,15 @@
           - id: tool-bash
             name: '@deepseek-ai/dsh-tool-bash'
             disabled: !!js process.platform === 'win32'
+            config:
+              # The host-plane job registry is visible here even though this
+              # preset mounts no `job_*` controls, so the default would advertise
+              # a `run_in_background` whose output cannot be collected.
+              enableRunInBackground: false
           - id: tool-pwsh
             name: '@deepseek-ai/dsh-tool-pwsh'
             disabled: !!js process.platform !== 'win32'
+            config:
+              enableRunInBackground: false
           - id: chat-mode
             name: '@local/dsh-chat-mode/preset'

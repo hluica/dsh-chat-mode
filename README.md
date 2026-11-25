@@ -171,7 +171,7 @@ plugin_manager install_bundle
 ## 适用范围与边界
 
 - **不提供文件修改工具**：没有 `write`、`edit`、`apply_patch`。如需修改文件，可启用“Shell 命令”并切到“工作区内修改”，或切换到 `standard` / `ptc` 等模式。
-- **不提供 Office、技能、Goal、Plan、Todo、Subagent、Workflow、日程、后台 jobs** 等工具；这是“纯对话”的刻意裁剪。
+- **不提供 Office、技能、Goal、Plan、Todo、Subagent、Workflow、日程、后台 jobs** 等工具；这是“纯对话”的刻意裁剪。Chat 不挂载 `tool-jobs`，因此 Shell 工具显式设置 `enableRunInBackground: false`，不暴露无法收集的 `run_in_background`；超时的前台命令会被终止。
 - **shipped `/permission` slash picker 仍显示完全权限**：本插件通过 preset 作用域命令拒绝它，但无法修改 shipped picker 的进程目录。输入框左侧的权限下拉框才是推荐入口。
 - **CSS 隐藏 shipped 权限控件**：依赖 renderer 的 `data-slot` 锚点；如果未来版本重命名该锚点，控件会重新出现，但 Host 端仍然拒绝完全权限。
 - **preset 不是安全沙箱**：DSH 文档明确 presets 可以执行 Host 代码。这里的权限锁是功能/策略层，不是安全边界；真正的文件限制来自 sandbox policy 与 approval。

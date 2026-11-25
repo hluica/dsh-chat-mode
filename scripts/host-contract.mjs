@@ -55,6 +55,7 @@ export async function probeHost({ root, patchId, check }) {
     check('one-shot bash tool is mounted', patch.includes('@deepseek-ai/dsh-tool-bash') && !patch.includes('@deepseek-ai/dsh-tool-bash-persistent'));
     check('one-shot pwsh tool is mounted', patch.includes('@deepseek-ai/dsh-tool-pwsh') && !patch.includes('@deepseek-ai/dsh-tool-pwsh-persistent'));
     check('persistent terminal is not mounted', !patch.includes('@deepseek-ai/dsh-terminal') && !patch.includes('persistent-shell'));
+    check('shell tools disable background jobs', (patch.match(/enableRunInBackground: false/gu) ?? []).length === 2, patch);
     check('persona describes one-shot shell calls and escalation', patch.includes('一次性调用') && patch.includes('sandbox_permissions'));
     check('persona is complete', patch.includes('complete: true'));
     check('persona references the chat tool guidance variable', patch.includes('{{chat_tool_guidance}}'));

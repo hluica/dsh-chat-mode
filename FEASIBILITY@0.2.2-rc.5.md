@@ -700,7 +700,7 @@ rows = ctx.slots.entries('settings.section')
 
 **实际实施方案**：
 
-1. `cordis.patch.yml`：删除 `persistent-shell` 组（`dsh-terminal`、`terminal-bash`、`dsh-tool-bash-persistent`、`dsh-tool-pwsh-persistent`），按标准模式添加 `tool-bash` / `tool-pwsh` 两行，平台条件与标准模式一致。
+1. `cordis.patch.yml`：删除 `persistent-shell` 组（`dsh-terminal`、`terminal-bash`、`dsh-tool-bash-persistent`、`dsh-tool-pwsh-persistent`），按标准模式添加 `tool-bash` / `tool-pwsh` 两行，平台条件与标准模式一致。两行都配置 `enableRunInBackground: false`：Chat 不挂载 `tool-jobs`，而 host plane 的 jobs 注册表仍会被 `tool-bash` 读到；若保留默认值，schema 会宣传无法收集的 `run_in_background`（运行时发现，见“问题与解决办法”第 2 条）。
 2. `cordis.patch.yml` persona prefix：
    - 新增“一次性调用”条目：全新 shell、`cd` / 变量 / 函数 / 工作目录不跨调用保留、用 `workdir`、状态写进同一命令或脚本、本模式无后台任务工具。
    - 新增“单条命令提权”条目：仅在收到真实沙箱拒绝且报错提示可提权时，对完全相同的命令携带 `sandbox_permissions`（最窄够用的更宽模式）与 `justification` 重试一次，由批准提示交给用户决定。
@@ -708,7 +708,7 @@ rows = ctx.slots.entries('settings.section')
 3. `preset.js`：内置包注释改为 one-shot；deny 文案改为“Shell 命令”；`shellToolName()` 注释同步。
 4. `client.js`：`tools.shell` 中文改为“Shell 命令”、英文改为“Shell commands”；`settings.builtinNote` 同步；文件头注释同步。
 5. `locale/zh.json`、`locale/en.json` 与 `package.json` 的说明文字同步为 Shell 命令。
-6. 测试：`scripts/test.mjs` 的 deny 文案断言、`scripts/client-test.mjs` 的标签断言改为“Shell 命令”；`scripts/host-contract.mjs` 新增 one-shot 挂载、持久终端已移除、persona 含一次性/提权说明四类断言。
+6. 测试：`scripts/test.mjs` 的 deny 文案断言、`scripts/client-test.mjs` 的标签断言改为“Shell 命令”；`scripts/host-contract.mjs` 新增 one-shot 挂载、持久终端已移除、`enableRunInBackground` 关闭、persona 含一次性/提权说明五类断言。
 7. `README.md` 全面更新权限与写入、组合图、系统指令、边界与故障排查；插件版本 `1.4.3 → 1.5.0`（工具的持久性属于行为/契约变化）。
 
 与阶段一预判的差异：本次用户已明确指示直接实施，故未单独走“先写方案、等确认”的轮次；按 `AGENTS.md` 的例外条款，在实施完成后补记本节。实施中还额外同步了 `config.js` 头注释、locale 元描述与 package 描述，避免残留“持久”措辞。
@@ -721,9 +721,13 @@ rows = ctx.slots.entries('settings.section')
 
 一次性 shell 不能把 `cd`、变量或函数带到下一条命令。这是本次替换的直接代价，提示词已明确要求用 `workdir`、并把需要延续的状态写进同一条命令/脚本；Chat 的定位是对话而非长任务开发，可以接受。
 
-#### 2. 没有后台任务工具
+#### 2. 没有 `job_*` 控制，但宿主 jobs 注册表仍会暴露 `run_in_background`
 
-Chat 不挂载 `tool-jobs`，一次性 bash 因此不暴露 `run_in_background`，超时前台命令直接被杀。提示词明确说明“本模式没有后台任务工具，不要依赖跨调用的后台进程”，避免模型承诺可后台运行的流程。
+Chat 不挂载 `tool-jobs`，Agent 工具列表里没有 `job_output` / `job_list` / `job_kill`。但 `@deepseek-ai/dsh-web-app/cordis.patch.yml` 只禁用了模型侧的 `tool-jobs`，注释说明 jobs **注册表**保留在 host plane，供各预设内的生产者读取。`@deepseek-ai/dsh-tool-bash` 用 `ctx.get('jobs')` 探测注册表，因此在 Chat 中仍会注册带 `run_in_background` 的变体。
+
+运行时测试会话 `session-9a55a02a-3bd4-4aed-9647-b006e76dc283` 的请求头确认了这一点：`bash` 的 schema 含 `run_in_background`，而工具列表中没有任何 `job_*` 控制工具。模型一旦按 schema 启动后台任务，返回的 job id 无法用 `job_output` 收集。
+
+**修法**：在 Chat 的 `tool-bash` / `tool-pwsh` 行设置 `enableRunInBackground: false`。这同时关闭 `promoteOnTimeout`，超时命令由执行器终止，schema 不再宣传后台运行；`run_in_background` 从参数表消失后，persona 的“本模式没有后台任务工具”与实际能力一致。README 已补充说明。
 
 #### 3. `complete: true` 抑制工具自带提示
 
@@ -747,14 +751,20 @@ Chat 不挂载 `tool-jobs`，一次性 bash 因此不暴露 `run_in_background`�
 
 - `npm run build`：全部通过（layout / dependencies / manifest / parse / `npm test` / runtime host contract）。
 - `npm test`：`scripts/test.mjs` 与 `scripts/client-test.mjs` 全部通过。
-- `scripts/host-contract.mjs`：新增 4 项断言全部通过：
+- `scripts/host-contract.mjs`：新增 5 项断言全部通过：
   - patch 挂载 `@deepseek-ai/dsh-tool-bash` 且不含 `-persistent`；
   - patch 挂载 `@deepseek-ai/dsh-tool-pwsh` 且不含 `-persistent`；
   - patch 不含 `@deepseek-ai/dsh-terminal` 与 `persistent-shell`；
+  - `enableRunInBackground: false` 恰好出现两次（bash / pwsh）；
   - persona 含“一次性调用”与 `sandbox_permissions` 说明。
 - 插件版本 `1.5.0`；README 的版本声明仍为当前 Harness `0.2.2-rc.5`。
-- 待用户重启 DSH 后的运行时验证：
-  1. Chat 会话的“工具”菜单显示“Shell 命令”，设置页内置工具说明同步；
-  2. 启用后模型拿到 `bash`（Windows 为 `pwsh`），命令在全新 shell 中执行；
-  3. `read-only` 下写命令被拒后，模型可按提示发起单条命令提权并弹出批准；
-  4. 切换“仅可查看 / 工作区内修改”不再遇到持久终端的 sandbox mode fence。
+
+**运行时验证（2026-11-26，用户重启后）**
+
+用户完成重启并手动验证 UI 与系统提示词；随后在测试会话 `session-9a55a02a-3bd4-4aed-9647-b006e76dc283` 中确认了工具层行为。该会话 `agentPreset: chat`，cwd 为 `.../deepseek-harness/chat-mode`，初始权限 `read-only`，随后切到 `workspace-write`。
+
+- 请求头的工具列表含 `bash`，其 schema 含 `sandbox_permissions`（`workspace-write` / `danger-full-access`）与 `justification`，没有持久终端相关工具；用户确认 UI 文案、设置页说明与系统提示词均已更新。
+- 第一次 `bash` 调用（`touch ~/Downloads/dsh_tool_test_empty_file.txt`）在 `workspace-write` 下被拒，结果为 `[sandbox: file access denied under workspace-write mode]` 并附带提权提示。
+- 模型按提示对同一命令携带 `sandbox_permissions: danger-full-access` 与中文 `justification` 重试；日志出现 `approval/asked`（toolName `bash`）与 `approval/decided { outcome: "allowed-once" }`。
+- 重试结果为 `-rw-r--r-- ... /Users/hanluica/Downloads/dsh_tool_test_empty_file.txt`，退出成功，证明单条命令提权链路真实可用。
+- 该会话也暴露了第 2 条问题（`run_in_background` 被宣传但没有 `job_*` 控制）；修复已落地为 `enableRunInBackground: false`，属于 schema 层变化，需再重启一次 DSH 才能确认参数消失。除此之外，用户已确认 UI、提示词、工具列表与提权均符合预期。
