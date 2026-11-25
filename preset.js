@@ -7,7 +7,7 @@
  *   from the known `command/run` + `command/done` events of the preset-scoped
  *   `/chat-tools` command, so resume and fork keep the user's choice without
  *   writing any plugin-defined event type;
- * - the two **built-in** gates (persistent shell and web search) plus every
+ * - the two **built-in** gates (one-shot shell and web search) plus every
  *   custom pack read from `config.js` (the Wolfram pack and any pack added in
  *   the Chat Mode tool settings), sharing one discovery / availability /
  *   restriction / prompt-guidance path;
@@ -68,7 +68,7 @@ const BUILTIN_PACKS = [
     id: 'shell',
     stateKey: 'shell',
     names: () => [shellToolName()],
-    denyReason: 'The shell tool is disabled in chat mode. Ask the user to enable “持久终端” from the Tools menu (“工具”) in the composer before running commands.',
+    denyReason: 'The shell tool is disabled in chat mode. Ask the user to enable “Shell 命令” from the Tools menu (“工具”) in the composer before running commands.',
   },
   {
     kind: 'builtin',
@@ -158,7 +158,7 @@ const wireSchema = {
   },
 };
 
-/** The platform's persistent shell tool name. */
+/** The platform's one-shot shell tool name. */
 function shellToolName() {
   return process.platform === 'win32' ? 'pwsh' : 'bash';
 }

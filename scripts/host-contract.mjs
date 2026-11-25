@@ -52,6 +52,10 @@ export async function probeHost({ root, patchId, check }) {
     check('read tool is on', patch.includes('read: true'));
     check('web search is registered (then gated)', patch.includes('search: true') && patch.includes('fetch: true'));
     check('tool-result-pruner is mounted', patch.includes('@deepseek-ai/dsh-compaction-tool-result-pruner'));
+    check('one-shot bash tool is mounted', patch.includes('@deepseek-ai/dsh-tool-bash') && !patch.includes('@deepseek-ai/dsh-tool-bash-persistent'));
+    check('one-shot pwsh tool is mounted', patch.includes('@deepseek-ai/dsh-tool-pwsh') && !patch.includes('@deepseek-ai/dsh-tool-pwsh-persistent'));
+    check('persistent terminal is not mounted', !patch.includes('@deepseek-ai/dsh-terminal') && !patch.includes('persistent-shell'));
+    check('persona describes one-shot shell calls and escalation', patch.includes('一次性调用') && patch.includes('sandbox_permissions'));
     check('persona is complete', patch.includes('complete: true'));
     check('persona references the chat tool guidance variable', patch.includes('{{chat_tool_guidance}}'));
 

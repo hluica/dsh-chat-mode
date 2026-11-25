@@ -203,9 +203,9 @@ assert.ok(toolsMenu.props.items.every(item => item.icon !== undefined), 'tool it
 assert.ok(triggerIcon(toolsMenu.props.anchor) !== undefined, 'tools trigger carries an icon')
 assert.match(triggerLabel(toolsMenu.props.anchor).children[0], /tools\.trigger/u)
 
-// Tool labels use the persistent-terminal wording; the trigger joins the
-// selected item labels instead of maintaining fixed combination strings.
-assert.equal(dictionary.chatMode.zh['tools.shell'], '持久终端')
+// Tool labels use the shell-command wording; the trigger joins the selected
+// item labels instead of maintaining fixed combination strings.
+assert.equal(dictionary.chatMode.zh['tools.shell'], 'Shell 命令')
 assert.equal(dictionary.chatMode.zh['tools.search'], '联网搜索')
 assert.equal(dictionary.chatMode.zh['tools.off'], '全部关闭')
 

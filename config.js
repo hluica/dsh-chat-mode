@@ -1,7 +1,7 @@
 /**
  * Custom tool-pack configuration for chat mode.
  *
- * The built-in packs — the always-visible read/search tools, the persistent
+ * The built-in packs — the always-visible read/search tools, the one-shot
  * shell, and web_search — stay hard-coded in `preset.js` and cannot be
  * configured. Every other pack is described by a JSON document in the DSH data
  * directory:

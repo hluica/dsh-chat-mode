@@ -634,3 +634,127 @@ rows = ctx.slots.entries('settings.section')
 **核心进路**：`config.js` 新增固定常量与校验；`index.js` 在候选列表过滤；设置页 builtin note 与 README 说明；版本 `1.4.0 → 1.4.1`；测试改为使用 `team_task_create` 作为可配置 Host 工具，并新增五项被拒绝/不出现的断言。
 
 **验证结果**：`npm run build` 全部通过；`npm test` 通过；`host-contract` 新增候选排除/包含检查并全部通过。运行时最终确认需再重启 DSH。
+
+# 对话模式终端工具改为一次性 Shell 命令（2026-11-26）
+
+## 2026-11-26 以标准模式的一次性 bash/pwsh 替代持久终端
+
+### 目的与范围
+
+**背景**：社区存在“非 `danger-full-access` 模式下无法连接到任意 PTY”的报告。本机未复现，也未针对该报告做运行时测试；但 Chat 模式当前依赖 `@deepseek-ai/dsh-terminal` + `@deepseek-ai/dsh-terminal-bash` 的持久终端（PTY），一旦该问题成立，Chat 的 Shell 能力会在 `read-only` / `workspace-write` 下整体不可用。无论报告真伪，改用一次性 Shell 都不会损害 Chat 的定位，因此先行规避。
+
+**目标**：
+
+1. 移除 Chat 预设中的持久终端与持久 bash / pwsh 工具，改挂标准模式使用的 `@deepseek-ai/dsh-tool-bash` / `@deepseek-ai/dsh-tool-pwsh`。
+2. 系统提示词说明 Shell 命令为一次性调用：`cd`、环境变量、函数与工作目录变化不跨调用保留，需要目录时用 `workdir`；说明沙箱拒绝后的单条命令提权流程。
+3. 界面上所有“持久终端”统一改称“Shell 命令”（英文为“Shell commands”），提示词、deny 文案与 README 同步。
+
+**边界**：
+
+- 不测试或复现前述 PTY 报告；其存在与否都不影响本次替换。
+- 不改变 Chat 的工具门控、`/chat-tools`、`/permission`、权限锁定与配置文件机制；`shell` 包 id、`shell` 投影字段与 `/chat-tools shell on|off` 语法保持稳定。
+- 不引入 `tool-jobs` / 后台任务能力；Chat 仍保持“纯对话”裁剪。
+- 此前 2026-11-19 记录中“本版不实现一次性提权”的边界由本记录取代：现在由 one-shot bash 工具的 `sandbox_permissions` / `justification` 提供**单条命令**提权，会话权限预设仍只允许 `read-only` / `workspace-write`。
+
+---
+
+### 可行性
+
+#### 1. 标准模式已经在预设作用域挂载一次性工具
+
+安装版 `@deepseek-ai/dsh-web-app/presets/standard.patch.yml` 在 `preset-standard` 内直接声明：
+
+```yaml
+- id: tool-bash
+  name: '@deepseek-ai/dsh-tool-bash'
+  disabled: !!js process.platform === 'win32'
+- id: tool-pwsh
+  name: '@deepseek-ai/dsh-tool-pwsh'
+  disabled: !!js process.platform !== 'win32'
+```
+
+`ptc.patch.yml` 相同。二者都没有在预设内挂载执行器或 `shell-env`，说明这些服务由根组合提供。`@deepseek-ai/dsh-base/cordis.patch.yml` 确实在根组合中挂载了 `bash-sandbox`、`pwsh-sandbox`、`shell-env` 与 `working-directory`。
+
+#### 2. 一次性工具的依赖与提权契约
+
+`@deepseek-ai/dsh-tool-bash/src/index.ts`：
+
+- `export const inject = ['tools', 'shell', 'systemPrompt', 'shellEnv', 'workingDirectory']`，未把 `jobs` 列为必需依赖——没有任务注册表时退化为纯前台执行。
+- 工具描述明确“Each call runs in a fresh shell; pass `workdir` instead of using `cd`”。
+- schema 声明 `command`、`description`、`timeoutMs`、`workdir`；执行器带沙箱时还声明 `sandbox_permissions` 与 `justification`。
+- `approveBashEscalation` 通过 `ctx.approval` 在真正执行前请求用户批准；批准只覆盖当前这一次调用。
+
+`@deepseek-ai/dsh-tool-pwsh` 对 Windows 提供同名契约。
+
+#### 3. 现有门控仍按 `bash` / `pwsh` 工作
+
+`preset.js` 的内置 `shell` 包通过 `shellToolName()` 返回平台对应的 `bash` / `pwsh`，与一次性工具注册的名称一致；`config.js` 的 `BUILTIN_TOOL_NAMES` 早已包含 `bash`、`pwsh`。`@deepseek-ai/dsh-tools/src/index.ts` 的 `view()` 会对继承自预设作用域的工具执行 Agent 作用域 restriction，因此 `tools.restrict({ deny })` 仍能隐藏一次性工具。
+
+#### 4. UI 文案集中在 Client locale
+
+`client.js` 的 `zh` / `en` 字典分别通过 `tools.shell` 提供菜单项名称；`settings.builtinNote` 另有一处内置工具列举。插件管理器列表的说明位于 `locale/zh.json` 与 `locale/en.json`。改动面封闭，不涉及展示组件结构。
+
+---
+
+### 核心进路
+
+**实际实施方案**：
+
+1. `cordis.patch.yml`：删除 `persistent-shell` 组（`dsh-terminal`、`terminal-bash`、`dsh-tool-bash-persistent`、`dsh-tool-pwsh-persistent`），按标准模式添加 `tool-bash` / `tool-pwsh` 两行，平台条件与标准模式一致。
+2. `cordis.patch.yml` persona prefix：
+   - 新增“一次性调用”条目：全新 shell、`cd` / 变量 / 函数 / 工作目录不跨调用保留、用 `workdir`、状态写进同一命令或脚本、本模式无后台任务工具。
+   - 新增“单条命令提权”条目：仅在收到真实沙箱拒绝且报错提示可提权时，对完全相同的命令携带 `sandbox_permissions`（最窄够用的更宽模式）与 `justification` 重试一次，由批准提示交给用户决定。
+   - “Shell 命令”“写入工作区”“隐藏内部实现”等条目统一使用“Shell 命令”。
+3. `preset.js`：内置包注释改为 one-shot；deny 文案改为“Shell 命令”；`shellToolName()` 注释同步。
+4. `client.js`：`tools.shell` 中文改为“Shell 命令”、英文改为“Shell commands”；`settings.builtinNote` 同步；文件头注释同步。
+5. `locale/zh.json`、`locale/en.json` 与 `package.json` 的说明文字同步为 Shell 命令。
+6. 测试：`scripts/test.mjs` 的 deny 文案断言、`scripts/client-test.mjs` 的标签断言改为“Shell 命令”；`scripts/host-contract.mjs` 新增 one-shot 挂载、持久终端已移除、persona 含一次性/提权说明四类断言。
+7. `README.md` 全面更新权限与写入、组合图、系统指令、边界与故障排查；插件版本 `1.4.3 → 1.5.0`（工具的持久性属于行为/契约变化）。
+
+与阶段一预判的差异：本次用户已明确指示直接实施，故未单独走“先写方案、等确认”的轮次；按 `AGENTS.md` 的例外条款，在实施完成后补记本节。实施中还额外同步了 `config.js` 头注释、locale 元描述与 package 描述，避免残留“持久”措辞。
+
+---
+
+### 问题与解决办法
+
+#### 1. Chat 失去跨命令状态
+
+一次性 shell 不能把 `cd`、变量或函数带到下一条命令。这是本次替换的直接代价，提示词已明确要求用 `workdir`、并把需要延续的状态写进同一条命令/脚本；Chat 的定位是对话而非长任务开发，可以接受。
+
+#### 2. 没有后台任务工具
+
+Chat 不挂载 `tool-jobs`，一次性 bash 因此不暴露 `run_in_background`，超时前台命令直接被杀。提示词明确说明“本模式没有后台任务工具，不要依赖跨调用的后台进程”，避免模型承诺可后台运行的流程。
+
+#### 3. `complete: true` 抑制工具自带提示
+
+`@deepseek-ai/dsh-tool-bash` 注册的 `tool:bash` system prompt section 会被 `complete: true` 抑制。因此一次性执行与提权规则必须由 persona 自带，不能依赖工具 description 或 section；本次已写进 persona。
+
+#### 4. 单条命令提权与会话权限的关系
+
+`/permission` 仍拒绝 `danger-full-access`，`danger-full-access` 不会成为会话预设；但一次性 bash 的 `sandbox_permissions` 允许在用户批准后对单条命令使用更宽模式。README 已明确区分“会话权限预设”与“单条命令提权”，避免用户误以为完全权限被整体放开。
+
+#### 5. 既有运行时会话与 PTY 清理
+
+移除 `dsh-terminal` 后，Chat 会话不再有 PTY 服务；已打开的历史会话恢复时不会重新创建持久终端。此前 README 记录的“切换权限时 terminal-bash 的 sandbox mode fence”问题随之消失，故障排查中已删除该条。
+
+#### 6. 运行时验证需要重启
+
+`cordis.patch.yml` 与 Host/预置代码变化无法只靠刷新页面生效。按 `AGENTS.md` 4.2，本轮完成静态与构建检查、文档和提交后，提示用户重启 DSH；重启后再补做 Chat 会话的运行时确认。
+
+---
+
+### 验证结果
+
+- `npm run build`：全部通过（layout / dependencies / manifest / parse / `npm test` / runtime host contract）。
+- `npm test`：`scripts/test.mjs` 与 `scripts/client-test.mjs` 全部通过。
+- `scripts/host-contract.mjs`：新增 4 项断言全部通过：
+  - patch 挂载 `@deepseek-ai/dsh-tool-bash` 且不含 `-persistent`；
+  - patch 挂载 `@deepseek-ai/dsh-tool-pwsh` 且不含 `-persistent`；
+  - patch 不含 `@deepseek-ai/dsh-terminal` 与 `persistent-shell`；
+  - persona 含“一次性调用”与 `sandbox_permissions` 说明。
+- 插件版本 `1.5.0`；README 的版本声明仍为当前 Harness `0.2.2-rc.5`。
+- 待用户重启 DSH 后的运行时验证：
+  1. Chat 会话的“工具”菜单显示“Shell 命令”，设置页内置工具说明同步；
+  2. 启用后模型拿到 `bash`（Windows 为 `pwsh`），命令在全新 shell 中执行；
+  3. `read-only` 下写命令被拒后，模型可按提示发起单条命令提权并弹出批准；
+  4. 切换“仅可查看 / 工作区内修改”不再遇到持久终端的 sandbox mode fence。

@@ -2,7 +2,7 @@
 
 最后实质性修改于Harness版本：0.2.2-rc.5
 
-在 DSH 中新增一个以纯对话为主的 Agent 预设 **Chat**（preset id：`chat`）：默认只进行文字对话，文件读取需要用户明确要求；持久终端、联网搜索与 Wolfram MCP 工具默认隐藏，由用户在输入框左侧的“工具”菜单中显式启用；权限只允许“仅可查看”和“工作区内修改”，不允许选择“完全权限”。
+在 DSH 中新增一个以纯对话为主的 Agent 预设 **Chat**（preset id：`chat`）：默认只进行文字对话，文件读取需要用户明确要求；Shell 命令、联网搜索与 Wolfram MCP 工具默认隐藏，由用户在输入框左侧的“工具”菜单中显式启用；权限只允许“仅可查看”和“工作区内修改”，不允许选择“完全权限”。
 
 内置工具之外的工具包是**动态工具包**：Wolfram 是默认包，菜单项只在 `mcp__WolframLanguage__*` 工具存在时出现；其他工具包通过 Settings → **Chat Mode工具配置** 页新增。工具包配置保存在 `~/.dsh/dsh-chat-mode/tools.json`，菜单、模型工具列表与 system prompt 会随配置文件、MCP 注册/移除一起自动更新，无需重启会话。
 
@@ -15,7 +15,7 @@
 - 不主动读写工作区文件，也不主动执行命令。
 - 普通问答、解释、分析、写作、翻译、头脑风暴直接回答，不为了“确认一下”而读取文件或搜索网络。
 - 用户手动附加到对话中的文件，或消息中明确指向的文件，可以直接读取。
-- 不提供 `write`、`edit`、`apply_patch`；需要修改文件时，可启用“持久终端”并把权限切到“工作区内修改”，或切换到支持文件编辑的模式。
+- 不提供 `write`、`edit`、`apply_patch`；需要修改文件时，可启用“Shell 命令”并把权限切到“工作区内修改”，或切换到支持文件编辑的模式。
 - `web_fetch` 可以直接读取用户给出的链接；`web_search` 默认关闭。
 
 ### 输入框左侧的权限/工具菜单
@@ -25,9 +25,9 @@ Chat 会话的输入框左侧会出现两个紧凑下拉框：
 | 控件 | 可选值                                             | 效果                                                                                                         |
 | ---- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | 权限 | 仅可查看 / 工作区内修改                            | 提交 `/permission read-only` 或 `/permission workspace-write`；不提供完全权限。                              |
-| 工具 | 持久终端 / 联网搜索 / 自定义工具包（含 Wolfram；可多选，按可用性） | 勾选任意一项即提交 `/chat-tools shell on`、`search on` 或 `<pack-id> on`；再点一次取消。全部不勾选即全部关闭。 |
+| 工具 | Shell 命令 / 联网搜索 / 自定义工具包（含 Wolfram；可多选，按可用性） | 勾选任意一项即提交 `/chat-tools shell on`、`search on` 或 `<pack-id> on`；再点一次取消。全部不勾选即全部关闭。 |
 
-工具下拉框是**多选菜单**：菜单保持打开，可以连续勾选多项；每项带图标与 check 标记，触发器显示当前组合（关闭 / 持久终端 / 联网搜索 / 自定义工具包，多个启用时用 ` + ` 连接）。持久终端与联网搜索始终显示；自定义工具包只在 Host 状态接口报告该包至少有一个已注册工具时渲染。包被隐藏时不会出现在菜单中，也不会进入模型工具列表。
+工具下拉框是**多选菜单**：菜单保持打开，可以连续勾选多项；每项带图标与 check 标记，触发器显示当前组合（关闭 / Shell 命令 / 联网搜索 / 自定义工具包，多个启用时用 ` + ` 连接）。Shell 命令与联网搜索始终显示；自定义工具包只在 Host 状态接口报告该包至少有一个已注册工具时渲染。包被隐藏时不会出现在菜单中，也不会进入模型工具列表。
 
 默认状态：
 
@@ -35,7 +35,7 @@ Chat 会话的输入框左侧会出现两个紧凑下拉框：
 - 工具：所有高级包默认都**不勾选**，即 `bash`/`pwsh`、`web_search`、`mcp__WolframLanguage__*` 以及新增包的工具都不出现在模型工具列表中；不可用的包不显示。
 - `read`、`read_image`、`glob`、`grep`、`web_fetch`、`ask_user_question` 始终可用，但由 system prompt 约束为默认不主动使用：仅在用户明确要求，或任务确实依赖该工具的能力时才按需调用。
 
-两个下拉框的外观使用宿主主题 token：带权限/终端/联网/自定义工具图标、胶囊式触发器、hover / focus-visible / active / disabled 状态，以及展开时旋转的 chevron；亮/暗主题自动适配。工具菜单与权限菜单都复用 shipped `Menu` 的 portal、键盘与焦点行为。
+两个下拉框的外观使用宿主主题 token：带权限/Shell/联网/自定义工具图标、胶囊式触发器、hover / focus-visible / active / disabled 状态，以及展开时旋转的 chevron；亮/暗主题自动适配。工具菜单与权限菜单都复用 shipped `Menu` 的 portal、键盘与焦点行为。
 
 ### 设置页：Chat Mode工具配置
 
@@ -53,9 +53,9 @@ Settings 中新增 **Chat Mode工具配置** 页，固定排在“Agent 预设�
 ### 权限与写入
 
 - 允许的权限预设只有 `read-only` 与 `workspace-write`，两者的 approval policy 都是 `ask`。
-- Chat 模式挂载的是持久终端（`@deepseek-ai/dsh-tool-bash-persistent` / `@deepseek-ai/dsh-tool-pwsh-persistent`），其 schema 只有 `command`，没有 `sandbox_permissions` / `justification`；`write` / `edit` / `apply_patch` 也未挂载。因此 Chat **不支持**对单条命令申请一次性更宽权限。
-- 需要写入工作区时，请在“工具”菜单启用“持久终端”，并在“权限”菜单切换到“工作区内修改”；`read-only` 下的写操作会被 sandbox 拒绝。
-- `danger-full-access` 被 preset 作用域的 `/permission` 命令拒绝；`/permission danger-full-access` 会返回错误，不改变会话权限。
+- Chat 模式挂载的是标准模式的一次性 Shell 工具（`@deepseek-ai/dsh-tool-bash` / `@deepseek-ai/dsh-tool-pwsh`）：每次调用都在全新 shell 中运行，`cd`、环境变量与函数不会跨调用保留；需要指定目录时用工具的 `workdir` 参数。其 schema 含 `sandbox_permissions` / `justification`；`write` / `edit` / `apply_patch` 仍未挂载。
+- 需要写入工作区时，请在“工具”菜单启用“Shell 命令”，并在“权限”菜单切换到“工作区内修改”；`read-only` 下的写操作会被 sandbox 拒绝。命令被沙箱拒绝后，模型可按报错提示对同一条命令申请单次更宽权限，由批准提示交给用户决定；这只影响那一条命令，不改变会话的权限预设。
+- `danger-full-access` 作为**会话权限预设**被 preset 作用域的 `/permission` 命令拒绝；单条命令的临时提权走的是 approval 通道，与会话权限是两回事。
 - Chat 会话中，客户端的 shipped 权限控件会被隐藏，改用本插件的两选项下拉框。斜杠命令 `/permission` 仍可用，但其 picker 仍会显示完整进程目录；选择完全权限会被 Host 拒绝。**推荐使用输入框左侧的权限下拉框**。
 
 ## 工作原理
@@ -73,7 +73,8 @@ preset-chat (id: chat, name: Chat, order: 5)
   tool-ask-user
   tool-web（search + fetch 都注册，web_search 默认被 restrict 隐藏）
   compaction（basic + command-compact + tool-result-pruner）
-  persistent-shell（terminal + bash/pwsh persistent，默认被 restrict 隐藏）
+  tool-bash（一次性 bash，非 Windows；默认被 restrict 隐藏）
+  tool-pwsh（一次性 PowerShell，Windows；默认被 restrict 隐藏）
   chat-mode preset 插件
 ```
 
@@ -109,13 +110,13 @@ Wolfram 工具**不在 preset 内注册**：它们由 `@local/dsh-wolfram-mcp` �
 ### 系统指令联动
 
 - `cordis.patch.yml` 的 persona prefix 含 `{{chat_tool_guidance}}`；`preset.js` 在 preset scope 注册该变量，`index.js` 在 global scope 注册返回 `''` 的 fallback（preset scope 覆盖 global）。即使 preset 插件加载失败，persona 的严格插值也不会导致 prompt assembly 报错。
-- persona 不点名具体自定义包（包括 Wolfram）；向用户解释能力限制时统一使用界面上的“权限”“工作区内修改”“工具”“持久终端”“联网搜索”等功能名称，具体包名只在对应 guidance 注入时出现。
+- persona 不点名具体自定义包（包括 Wolfram）；向用户解释能力限制时统一使用界面上的“权限”“工作区内修改”“工具”“Shell 命令”“联网搜索”等功能名称，具体包名只在对应 guidance 注入时出现。
 - provider 每次 assembly 都会根据当前会话状态、配置包与工具注册表求值：对每个 `guidance` 非空、未隐藏、已勾选且至少有一个已注册工具的自定义包，注入其 guidance。默认 Wolfram 包的内容包括：
   - 复杂、易错或需要高可靠性的计算、符号推导、数据处理、可视化、形式化验证 → 应当调用 Wolfram 工具；
   - 简单常识算术、观点性问题、创意写作、纯粹的语言任务，或定性解释即可满足 → 直接以文字作答，不调用 Wolfram 工具；
   - 技能文档位于 `~/.dsh/skills/wolfram-*/`，需要细节时先读对应 `SKILL.md`。
 - 自定义包的 guidance 可以在设置页编辑；`guidance` 为空时不注入任何文本。
-- `complete: true` 会抑制工具插件贡献的 prompt section；Chat 的 persona 显式补上了 read / glob / grep 的工具偏好、`web_fetch` / `web_search` 的外部不可信内容与引用要求，以及持久终端的写入/权限流程。
+- `complete: true` 会抑制工具插件贡献的 prompt section；Chat 的 persona 显式补上了 read / glob / grep 的工具偏好、`web_fetch` / `web_search` 的外部不可信内容与引用要求，以及 Shell 命令的一次性执行、写入/权限与单条命令提权流程。
 - 未勾选、隐藏或不可用时不注入，避免模型看到“应当调用”但工具实际被 deny 的提示。
 
 ### 客户端控件
@@ -169,13 +170,13 @@ plugin_manager install_bundle
 
 ## 适用范围与边界
 
-- **不提供文件修改工具**：没有 `write`、`edit`、`apply_patch`。如需修改文件，可启用“持久终端”并切到“工作区内修改”，或切换到 `standard` / `ptc` 等模式。
+- **不提供文件修改工具**：没有 `write`、`edit`、`apply_patch`。如需修改文件，可启用“Shell 命令”并切到“工作区内修改”，或切换到 `standard` / `ptc` 等模式。
 - **不提供 Office、技能、Goal、Plan、Todo、Subagent、Workflow、日程、后台 jobs** 等工具；这是“纯对话”的刻意裁剪。
 - **shipped `/permission` slash picker 仍显示完全权限**：本插件通过 preset 作用域命令拒绝它，但无法修改 shipped picker 的进程目录。输入框左侧的权限下拉框才是推荐入口。
 - **CSS 隐藏 shipped 权限控件**：依赖 renderer 的 `data-slot` 锚点；如果未来版本重命名该锚点，控件会重新出现，但 Host 端仍然拒绝完全权限。
 - **preset 不是安全沙箱**：DSH 文档明确 presets 可以执行 Host 代码。这里的权限锁是功能/策略层，不是安全边界；真正的文件限制来自 sandbox policy 与 approval。
 - **支持在空白会话中切换到 Chat**：`agent-preset/selected` 事件会在下一轮前应用工具 restriction；`/permission` 与 restriction 随 preset 生命周期释放/重注册。已开始（有 turn）的会话仍受 DSH 的 blank-session 限制，不能切换。
-- **Host 级工具部分可配置**：例如 `team_task_*` 等 Host 工具在设置页候选列表中，可以加入自定义包并由 Chat 门控；但 Host 始终注入的 `list_mcp_resource_templates`、`list_mcp_resources`、`load_workspace_dependencies`、`read_mcp_resource`、`working_directory` 不在此列，插件无法门控它们。内置工具（read/read_image/glob/grep/web_fetch/ask_user_question、持久终端、web_search）同样不在此列。
+- **Host 级工具部分可配置**：例如 `team_task_*` 等 Host 工具在设置页候选列表中，可以加入自定义包并由 Chat 门控；但 Host 始终注入的 `list_mcp_resource_templates`、`list_mcp_resources`、`load_workspace_dependencies`、`read_mcp_resource`、`working_directory` 不在此列，插件无法门控它们。内置工具（read/read_image/glob/grep/web_fetch/ask_user_question、Shell 命令、web_search）同样不在此列。
 - **设置页不提供删除**：隐藏只会从“工具”菜单移除菜单项并暂停其工具与提示词，配置仍保留；需要彻底移除时直接编辑配置文件。菜单名称、工具列表和图标在创建后不在页面内编辑。
 - **新包默认关闭**：保存后包立即进入 deny 列表并出现在菜单中，需要用户在“工具”菜单启用；这与现有 Wolfram 行为一致。
 - **图标只支持 `wolfram` / `default`**：配置文件的 `icon` 值只映射到插件内的两个渲染器；未知值回退默认图标，不执行配置中的任意代码。
@@ -201,13 +202,13 @@ plugin_manager install_bundle
 - 浏览器控制台若提示 `@local/dsh-chat-mode` 模块加载失败，检查 `client.js` 是否可解析、`dsh.client.inject` 是否列出了 `@deepseek-ai/dsh-client-ui-primitives` 等包。
 - 非 Chat 会话不显示该控件；这是设计行为。
 
-**工具菜单勾选“持久终端”后模型仍没有 bash**
+**工具菜单勾选“Shell 命令”后模型仍没有 bash / pwsh**
 
 - 确认当前会话是 Chat，且 `chatMode` 投影已更新（切换后通常下一次 step 生效）。
 - 若在模型运行中切换，选择会在下一个 accepted pre-step 写入；工具 schema 可能要到下一轮才出现。
 - 检查 `agent.ctx.tools.schemas(agent)` 是否包含 `bash`；若包含但模型不调用，检查 system prompt 是否允许在用户要求运行命令或修改文件时按需调用。
 
-**首轮工具列表仍包含持久终端 / 联网搜索 / 自定义工具包**
+**首轮工具列表仍包含 Shell 命令 / 联网搜索 / 自定义工具包**
 
 - 确认已重启 DSH；Host 半与 preset 插件的变化不会只靠刷新页面生效。
 - 检查 `agent/created` listener 是否为 `prepend: true`、`tools/change` 是否在工具注册后重新应用 restriction；若首轮仍出现，说明首轮 `tools.resolve` 确实发生在 restriction 之前，需要采用 FEASIBILITY 13.4.3 的动态挂载方案。
@@ -262,10 +263,10 @@ plugin_manager install_bundle
 
 **权限下拉框选“工作区内修改”后仍无法写文件**
 
-- Chat 模式没有 `write`/`edit`/`apply_patch`；只能通过勾选“持久终端”后用 shell 在工作区内写。
+- Chat 模式没有 `write`/`edit`/`apply_patch`；只能通过勾选“Shell 命令”后用 shell 在工作区内写。
 - `read-only` 下 shell 写操作会被 sandbox 拒绝；切到“工作区内修改”后才可写。
-- 持久终端的 schema 没有 `sandbox_permissions` / `justification`，本模式不支持对单条命令临时提权。
-- 如果切换权限时持久终端已经打开，`terminal-bash` 的 sandbox mode fence 会拒绝 `sandbox/mode` 切换；先关闭“持久终端”再切换权限（这是现有运行时行为，后续可单独优化）。
+- Shell 工具（`@deepseek-ai/dsh-tool-bash` / `@deepseek-ai/dsh-tool-pwsh`）的 schema 含 `sandbox_permissions` / `justification`：命令被沙箱拒绝后，模型可按报错提示申请单次更宽权限，由批准提示交给用户决定。提权只对那一条命令生效，不会改变会话的权限预设。
+- Shell 命令每次都是全新 shell，`cd`、环境变量与函数不会跨调用保留；需要指定目录时用工具的 `workdir` 参数。
 - 确认批准策略为 `ask`（`read-only` / `workspace-write` 的 shipped 配置都是 `ask`）。
 
 **`/permission danger-full-access` 仍然出现在 slash picker**
@@ -285,7 +286,7 @@ plugin_manager install_bundle
 
 | 项目            | 值                                                                             |
 | --------------- | ------------------------------------------------------------------------------ |
-| 插件版本        | `1.4.3`                                                                                                          |
+| 插件版本        | `1.5.0`                                                                                                          |
 | 包名            | `@local/dsh-chat-mode`                                                                                           |
 | Loader entry id | `dsh-chat-mode`                                                                                                  |
 | preset id       | `chat`                                                                                                           |
@@ -299,7 +300,7 @@ plugin_manager install_bundle
 | 插件自定义事件  | 无（仅进程内事件 `chat-mode/config-changed`，不写入 Session）                                                     |
 | 权限命令        | `/permission read-only\|workspace-write`（preset 作用域 shadow）                                                 |
 | 工具命令        | `/chat-tools [mode off\|shell\|search\|both\|wolfram\|all] [shell on\|off] [search on\|off] [<pack-id> on\|off]` |
-| 工具菜单项      | `shell`（持久终端）、`search`（联网搜索）、自定义包（默认 `wolfram`，按可用性显示、可隐藏），多选               |
+| 工具菜单项      | `shell`（Shell 命令）、`search`（联网搜索）、自定义包（默认 `wolfram`，按可用性显示、可隐藏），多选               |
 | 始终注入工具    | `list_mcp_resource_templates`、`list_mcp_resources`、`load_workspace_dependencies`、`read_mcp_resource`、`working_directory`（不入候选、配置校验拒绝） |
 | Wolfram 工具前缀 | `mcp__WolframLanguage__`                                                                                        |
 | prompt 变量     | `chat_tool_guidance`（preset scope 覆盖 global fallback）                                                        |

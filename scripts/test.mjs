@@ -355,7 +355,7 @@ const TEST_TOOL = 'team_task_create'
   const guard = h.handlers.get('tools/pre-execute')
   const denied = await guard({ agent: h.agent, name: 'bash' }, async () => ({ kind: 'allow' }))
   assert.equal(denied.kind, 'deny')
-  assert.match(denied.reason, /持久终端/u)
+  assert.match(denied.reason, /Shell 命令/u)
   h.runCommand('chat-tools', ' mode shell')
   const allowed = await guard({ agent: h.agent, name: 'bash' }, async () => ({ kind: 'allow' }))
   assert.equal(allowed.kind, 'allow')

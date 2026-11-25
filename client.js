@@ -8,7 +8,7 @@
  *   `/permission` command in `preset.js` is the authority; the shipped
  *   permission control is hidden for chat sessions so "Full access" is not
  *   offered here.
- * - Tools: a multi-select menu driven by two sources. “持久终端” and
+ * - Tools: a multi-select menu driven by two sources. “Shell 命令” and
  *   “联网搜索” are built into this file; every other item comes from the
  *   owner-only `/dsh-chat-mode/api/state` route, which reads the custom pack
  *   configuration in `$DSH_HOME/dsh-chat-mode/tools.json`. Wolfram is the
@@ -167,7 +167,7 @@ window.__ModuleLoader__.load({
       'permission.title': '选择对话模式的权限',
       'tools.trigger': '工具：{value}',
       'tools.off': '全部关闭',
-      'tools.shell': '持久终端',
+      'tools.shell': 'Shell 命令',
       'tools.search': '联网搜索',
       'tools.wolfram': 'Wolfram',
       'tools.title': '启用或关闭对话模式的高级工具（可多选）',
@@ -214,7 +214,7 @@ window.__ModuleLoader__.load({
       'settings.add': '添加配置',
       'settings.adding': '正在保存…',
       'settings.selectedCount': '已选 {n} 个',
-      'settings.builtinNote': '内置工具（read、read_image、glob、grep、web_fetch、ask_user_question、持久终端、联网搜索）由代码固定，不在此页管理；Host 始终注入的 MCP 资源、工作区依赖与工作目录工具也不在候选中。',
+      'settings.builtinNote': '内置工具（read、read_image、glob、grep、web_fetch、ask_user_question、Shell 命令、联网搜索）由代码固定，不在此页管理；Host 始终注入的 MCP 资源、工作区依赖与工作目录工具也不在候选中。',
       'settings.newPackOff': '新配置默认关闭；保存后请在输入框左侧的“工具”菜单中启用。',
       'settings.unsaved': '有未提交的更改',
     }
@@ -228,7 +228,7 @@ window.__ModuleLoader__.load({
       'permission.title': 'Choose the chat-mode permission',
       'tools.trigger': 'Tools: {value}',
       'tools.off': 'Off',
-      'tools.shell': 'Persistent shell',
+      'tools.shell': 'Shell commands',
       'tools.search': 'Web search',
       'tools.wolfram': 'Wolfram',
       'tools.title': 'Enable or disable chat-mode advanced tools (multi-select)',
@@ -275,7 +275,7 @@ window.__ModuleLoader__.load({
       'settings.add': 'Add configuration',
       'settings.adding': 'Saving…',
       'settings.selectedCount': '{n} selected',
-      'settings.builtinNote': 'Built-in tools (read, read_image, glob, grep, web_fetch, ask_user_question, persistent shell, web search) are fixed in code and are not managed here. Host-provided MCP resource, workspace-dependency, and working-directory tools are always injected and are not offered here.',
+      'settings.builtinNote': 'Built-in tools (read, read_image, glob, grep, web_fetch, ask_user_question, shell commands, web search) are fixed in code and are not managed here. Host-provided MCP resource, workspace-dependency, and working-directory tools are always injected and are not offered here.',
       'settings.newPackOff': 'New packs are off by default; enable one from the Tools menu left of the composer after saving.',
       'settings.unsaved': 'Unsaved changes',
     }
