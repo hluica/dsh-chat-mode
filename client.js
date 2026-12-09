@@ -22,7 +22,8 @@
  * - display every custom pack's menu name, actual tools, availability, hidden
  *   state, and `chat_tool_guidance` text;
  * - add a pack from the non-builtin tool registry (multi-select, optional
- *   guidance);
+ *   guidance, optional “includes related skills” declaration);
+ * - toggle the “本工具包存在相关技能” switch on an existing pack;
  * - hide/show a pack without deleting its configuration;
  * - edit every pack's guidance with per-pack “提交” / “放弃更改” actions.
  *
@@ -173,7 +174,7 @@ window.__ModuleLoader__.load({
       'tools.title': '启用或关闭对话模式的高级工具（可多选）',
       'settings.nav': 'Chat Mode工具配置',
       'settings.title': 'Chat Mode工具配置',
-      'settings.intro': '管理内置工具之外的可选工具包：显示、新增与隐藏菜单项，并编辑每个菜单项注入系统提示词的 guidance。内置工具不受本页控制。',
+      'settings.intro': '管理内置工具之外的可选工具包：显示、新增与隐藏菜单项，声明工具包是否包含技能，并编辑每个菜单项注入系统提示词的 guidance。内置工具不受本页控制。',
       'settings.current': '当前工具配置',
       'settings.empty': '还没有自定义工具配置。',
       'settings.addTitle': '新增工具配置',
@@ -183,6 +184,11 @@ window.__ModuleLoader__.load({
       'settings.guidance': '系统提示词 guidance',
       'settings.guidanceHint': '可留空；留空时不向系统提示词注入内容。修改后点击“提交”保存。',
       'settings.addGuidanceHint': '可留空；留空时不向系统提示词注入内容。',
+      'settings.skillsToggle': '本工具包存在相关技能',
+      'settings.skillsHint': '启用后，在“工具”菜单勾选本工具包时，模型同时获得 skill 加载工具与技能目录；技能目录是全局合并结果。',
+      'settings.addSkillsHint': '可后续修改；技能目录包含全局所有可用技能，与本包的具体工具无关。',
+      'settings.skillsOnNotice': '已标记为“本工具包存在相关技能”。',
+      'settings.skillsOffNotice': '已取消“本工具包存在相关技能”。',
       'settings.selectTools': '选择工具',
       'settings.refresh': '刷新工具列表',
       'settings.refreshing': '正在刷新…',
@@ -234,7 +240,7 @@ window.__ModuleLoader__.load({
       'tools.title': 'Enable or disable chat-mode advanced tools (multi-select)',
       'settings.nav': 'Chat Mode tools',
       'settings.title': 'Chat Mode tool configuration',
-      'settings.intro': 'Manage optional tool packs beyond the built-in tools: show, add, and hide menu items, and edit the guidance each item injects into the system prompt. Built-in tools are not controlled here.',
+      'settings.intro': 'Manage optional tool packs beyond the built-in tools: show, add, and hide menu items, declare whether a pack includes related skills, and edit the guidance each item injects into the system prompt. Built-in tools are not controlled here.',
       'settings.current': 'Current tool configuration',
       'settings.empty': 'No custom tool packs yet.',
       'settings.addTitle': 'Add a tool pack',
@@ -244,6 +250,11 @@ window.__ModuleLoader__.load({
       'settings.guidance': 'System prompt guidance',
       'settings.guidanceHint': 'Optional; when empty, nothing is added to the system prompt. Click “Submit” to save edits.',
       'settings.addGuidanceHint': 'Optional; when empty, nothing is added to the system prompt.',
+      'settings.skillsToggle': 'This tool pack includes related skills',
+      'settings.skillsHint': 'When enabled, turning this pack on in the Tools menu also gives the model the skill loader and the merged skill catalog.',
+      'settings.addSkillsHint': 'Can be changed later; the catalog lists every global skill regardless of the tools in this pack.',
+      'settings.skillsOnNotice': 'Marked as including related skills.',
+      'settings.skillsOffNotice': 'Marked as not including related skills.',
       'settings.selectTools': 'Choose tools',
       'settings.refresh': 'Refresh tool list',
       'settings.refreshing': 'Refreshing…',
@@ -365,6 +376,10 @@ window.__ModuleLoader__.load({
 .dsh-chat-pack-row { display: flex; gap: 8px; font-size: 12px; line-height: 1.55; }
 .dsh-chat-pack-label { flex: 0 0 auto; color: var(--dsw-alias-label-tertiary); }
 .dsh-chat-pack-tools { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }
+.dsh-chat-skill-toggle { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.dsh-chat-skill-toggle > input { flex: none; margin: 2px 0 0; accent-color: var(--dsw-alias-brand-primary); }
+.dsh-chat-skill-toggle > input:disabled { cursor: default; }
+.dsh-chat-skill-toggle-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .dsh-chat-badge { font-size: 11px; line-height: 17px; padding: 0 7px; border-radius: 999px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); border: .5px solid var(--dsw-alias-border-l2); white-space: nowrap; }
 .dsh-chat-badge--ok { border-color: var(--dsw-alias-state-success-primary); color: var(--dsw-alias-state-success-primary); }
 .dsh-chat-badge--warn { border-color: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-state-warn-primary); }
@@ -660,6 +675,7 @@ body[data-dsh-chat-mode="1"] [data-slot="conversation.input.permission"] { displ
       const [label, setLabel] = useState('')
       const [guidance, setGuidance] = useState('')
       const [selected, setSelected] = useState([])
+      const [addSkills, setAddSkills] = useState(false)
       const [drafts, setDrafts] = useState({})
 
       const busy = pendingAction !== null
@@ -732,10 +748,11 @@ body[data-dsh-chat-mode="1"] [data-slot="conversation.input.permission"] { displ
         setNotice(null)
         setAddNotice(null)
         try {
-          const snapshot = await api.addTool({ label: menuName, tools: selected, guidance })
+          const snapshot = await api.addTool({ label: menuName, tools: selected, skills: addSkills, guidance })
           setLabel('')
           setGuidance('')
           setSelected([])
+          setAddSkills(false)
           // The POST returns the complete snapshot; adopt it directly. A later
           // candidate refresh failure is not a save failure.
           applyConfigSnapshot(snapshot)
@@ -761,6 +778,21 @@ body[data-dsh-chat-mode="1"] [data-slot="conversation.input.permission"] { displ
           const snapshot = await api.updateTool({ id: pack.id, hidden })
           applyConfigSnapshot(snapshot)
           setNotice({ kind: 'ok', text: hidden ? t('settings.hiddenNotice') : t('settings.shownNotice') })
+        } catch (error) {
+          setNotice({ kind: 'error', text: `${t('settings.saveFailed')}: ${errorText(error)}` })
+        } finally {
+          setPendingAction(null)
+        }
+      }
+
+      const setPackSkills = async (pack, skills) => {
+        if (busy || configLocked) return
+        setPendingAction(`skills:${pack.id}`)
+        setNotice(null)
+        try {
+          const snapshot = await api.updateTool({ id: pack.id, skills })
+          applyConfigSnapshot(snapshot)
+          setNotice({ kind: 'ok', text: skills ? t('settings.skillsOnNotice') : t('settings.skillsOffNotice') })
         } catch (error) {
           setNotice({ kind: 'error', text: `${t('settings.saveFailed')}: ${errorText(error)}` })
         } finally {
@@ -863,6 +895,19 @@ body[data-dsh-chat-mode="1"] [data-slot="conversation.input.permission"] { displ
                     h('span', { className: 'dsh-chat-pack-label' }, t('settings.actualTools')),
                     h('code', { className: 'dsh-chat-pack-tools' }, describePackTools(pack) || '—'),
                   ),
+                  h('label', { className: 'dsh-chat-skill-toggle' },
+                    h('input', {
+                      type: 'checkbox',
+                      checked: pack.skills === true,
+                      disabled: busy || configLocked,
+                      'aria-label': `${pack.label} ${t('settings.skillsToggle')}`,
+                      onChange: () => { void setPackSkills(pack, pack.skills !== true) },
+                    }),
+                    h('span', { className: 'dsh-chat-skill-toggle-body' },
+                      h('span', { className: 'dsh-chat-field-label' }, t('settings.skillsToggle')),
+                      h('span', { className: 'dsh-chat-hint' }, t('settings.skillsHint')),
+                    ),
+                  ),
                   h('label', { className: 'dsh-chat-field' },
                     h('span', { className: 'dsh-chat-field-label' }, t('settings.guidance')),
                     h('textarea', {
@@ -956,6 +1001,18 @@ body[data-dsh-chat-mode="1"] [data-slot="conversation.input.permission"] { displ
               disabled: pendingAction === 'add',
               onChange: (event) => setLabel(event.target.value),
             }),
+          ),
+          h('label', { className: 'dsh-chat-skill-toggle' },
+            h('input', {
+              type: 'checkbox',
+              checked: addSkills,
+              disabled: pendingAction === 'add',
+              onChange: (event) => setAddSkills(event.target.checked),
+            }),
+            h('span', { className: 'dsh-chat-skill-toggle-body' },
+              h('span', { className: 'dsh-chat-field-label' }, t('settings.skillsToggle')),
+              h('span', { className: 'dsh-chat-hint' }, t('settings.addSkillsHint')),
+            ),
           ),
           h('label', { className: 'dsh-chat-field' },
             h('span', { className: 'dsh-chat-field-label' }, t('settings.guidance')),

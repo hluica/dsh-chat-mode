@@ -252,6 +252,14 @@ export async function probeHost({ root, patchId, check }) {
       && Array.isArray(addedPack.tools)
       && addedPack.tools.includes('team_task_create'), added.body);
     check('POST tools creates a pack without skill-catalog access', addedPack.skills === false, added.body);
+    const skillsAdded = await request('/dsh-chat-mode/api/tools', 'POST', {
+      label: '带技能包',
+      tools: ['team_task_update'],
+      skills: true,
+    });
+    check('POST tools accepts a skills declaration', skillsAdded.statusCode === 200
+      && payload(skillsAdded).result.config.tools
+        .some(pack => pack.label === '带技能包' && pack.skills === true), skillsAdded.body);
     check('POST tools emits the configuration-change event', emitted.includes('chat-mode/config-changed'), JSON.stringify(emitted));
 
     const stateAfterAdd = payload(await request('/dsh-chat-mode/api/state'));
@@ -270,7 +278,8 @@ export async function probeHost({ root, patchId, check }) {
       guidance: '自定义 Wolfram 指引',
     });
     check('PATCH tools updates guidance', guidance.statusCode === 200
-      && payload(guidance).result.config.tools.find(pack => pack.id === 'wolfram').guidance === '自定义 Wolfram 指引', guidance.body);
+      && payload(guidance).result.config.tools.find(pack => pack.id === 'wolfram').guidance === '自定义 Wolfram 指引'
+      && payload(guidance).result.config.tools.find(pack => pack.id === 'wolfram').skills === true, guidance.body);
     check('PATCH guidance emits the configuration-change event', emitted.includes('chat-mode/config-changed'), JSON.stringify(emitted));
 
     const hidden = await request('/dsh-chat-mode/api/tools', 'PATCH', {
@@ -288,6 +297,28 @@ export async function probeHost({ root, patchId, check }) {
     });
     check('PATCH tools shows a pack again', shown.statusCode === 200
       && payload(shown).result.config.tools.find(pack => pack.id === 'wolfram').hidden !== true, shown.body);
+
+    emitted.length = 0;
+    const clearedSkills = await request('/dsh-chat-mode/api/tools', 'PATCH', {
+      id: 'wolfram',
+      skills: false,
+    });
+    check('PATCH tools clears the skills declaration', clearedSkills.statusCode === 200
+      && payload(clearedSkills).result.config.tools.find(pack => pack.id === 'wolfram').skills === false, clearedSkills.body);
+    check('PATCH skills emits the configuration-change event', emitted.includes('chat-mode/config-changed'), JSON.stringify(emitted));
+
+    const restoredSkills = await request('/dsh-chat-mode/api/tools', 'PATCH', {
+      id: 'wolfram',
+      skills: true,
+    });
+    check('PATCH tools restores the skills declaration', restoredSkills.statusCode === 200
+      && payload(restoredSkills).result.config.tools.find(pack => pack.id === 'wolfram').skills === true, restoredSkills.body);
+
+    const invalidSkills = await request('/dsh-chat-mode/api/tools', 'PATCH', {
+      id: 'wolfram',
+      skills: 'yes',
+    });
+    check('PATCH tools rejects a non-boolean skills', invalidSkills.statusCode === 400, String(invalidSkills.statusCode));
 
     const missing = await request('/dsh-chat-mode/api/tools', 'PATCH', {
       id: 'pack-missing',

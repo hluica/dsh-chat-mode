@@ -912,3 +912,52 @@ Chat 不挂载 `tool-jobs`，Agent 工具列表里没有 `job_output` / `job_lis
 未直接观测的项：本次会话在首轮前已启用 Wolfram，因此“默认（未勾选）时没有 `skill` 与技能目录”未在该会话中出现；该路径由 `applyRestrictions` 的 deny 逻辑与第 18/19 组逻辑测试覆盖，且同一 restriction 对 `bash` / `web_search` 的默认隐藏在本会话请求头中可见。关闭 Wolfram 后的空目录替换、以及 `skill("wolfram-language")` 的正文加载也未在本轮出现；如需补齐，可在新 chat 会话中先不启用 Wolfram 发送一条消息，再启用后调用 `skill` 并执行 `/chat-tools wolfram off` 复查。
 
 结论：新增的 preset 组合、`skill` 门控（启用路径）、平台说明与旧 guidance 迁移均在真实会话中生效；未发现需要修复的问题。插件版本保持 `1.6.0`，本轮无代码变更，仅回填本记录。
+
+## 2026-12-09 设置页“本工具包存在相关技能”开关
+
+### 目的与范围
+
+**背景**：上一轮把 `skills` 做成了包级配置，但设置页不渲染该字段，用户只能手改 `tools.json`。用户要求现在把开关补到设置 UI 中。
+
+**目标**：在“Chat Mode工具配置”页为每个工具包提供“本工具包存在相关技能”开关，并在新增工具包表单中提供同一开关；切换后立即写入配置并生效（与隐藏/显示一样走 `PATCH /tools` + `chat-mode/config-changed`），不新增 profile 配置或会话事件。
+
+**边界**：不改技能门控本身（`skills` 的语义与 `applyRestrictions` 不变）；菜单名称、工具列表与图标仍不在页面内编辑；不引入删除功能；不改 `GET /state` 的面板协议。
+
+### 可行性
+
+- `config.js` 的 `updateToolPack()` 已支持按字段 PATCH，新增 `skills` 分支只需布尔校验；`appendToolPack()` 可在创建时接收同一字段。
+- `index.js` 的 `/tools` POST/PATCH 直接透传请求体，`writeToolsConfig()` 写入后 `ctx.emit('chat-mode/config-changed')`，preset 半已经在该事件上重新应用 restriction 与 guidance；因此开关生效不需要重启或刷新。
+- 设置页已有 guidance 编辑器（提交/放弃）与隐藏按钮的 pending / notice 模式，开关复用同一套交互与样式 token。
+- 客户端是 shipped React + 主题 token 的普通 DOM，无新依赖；`scripts/client-test.mjs` 可在无浏览器环境下渲染初始树并校验 locale 键。
+
+### 核心进路
+
+1. `config.js`：`appendToolPack()` 增加可选 `skills`（缺省 `false`，非布尔拒绝）；`updateToolPack()` 支持 `skills` 布尔 patch，并把“至少一个可编辑字段”的校验扩展到 `guidance` / `hidden` / `skills`。
+2. `client.js`：
+   - 新增 `addSkills` 状态与 `setPackSkills()`；后者调用 `api.updateTool({ id, skills })`、采用返回快照并给出成功/失败 notice，pending key 为 `skills:<pack-id>`。
+   - 每个包卡片在“实际工具名”之后渲染“本工具包存在相关技能”复选框与说明；新增表单在菜单名称之后渲染同一开关（默认不勾选），`addTool` 请求带上 `skills`。
+   - 中文/英文 locale 新增 `settings.skillsToggle`、`settings.skillsHint`、`settings.addSkillsHint`、`settings.skillsOnNotice`、`settings.skillsOffNotice`；页面 intro 补充“声明工具包是否包含技能”。
+   - 新增 `.dsh-chat-skill-toggle` 样式（复选框 + 两行说明，复用主题 token）。
+3. 测试：`scripts/host-contract.mjs` 增加 POST `skills: true`、PATCH 清除/恢复 `skills`、PATCH guidance 保留 `skills`、非布尔拒绝；`scripts/test.mjs` 增加 append/update 的 `skills` 契约与“切换后立即影响 deny / 平台说明”的逻辑用例；`scripts/client-test.mjs` 增加 locale 断言。
+4. 版本 `1.7.0`；README 设置页、接口契约与版本表同步。
+
+### 问题与解决办法
+
+- **测试中的 `assert.equal(ok, true, errorText(errors))` 提前求值**：成功路径没有 `errors`，`errorText(undefined)` 会抛错。修法：仅在失败分支格式化错误（用 `errors === undefined ? '' : ...`）。
+- **UI 与 Host 的生效边界**：`skills` 写入与 restriction 重应用在 Host 半；客户端半只是调用 API。Host 半改动需要重启 DSH，客户端半改动需要刷新页面；两者都不会改动 Session 事件。
+- **并发操作**：开关与 guidance/隐藏共用 `pendingAction`，任一操作进行中其余控件禁用，避免同时 PATCH 同一配置造成覆盖。
+- **新增表单默认值**：保持 `skills: false`（技能声明是可选能力）；用户勾选后才在 POST 中写入 `true`。
+
+### 实施记录
+
+- 改动文件：`config.js`（append/update 支持 `skills`）、`client.js`（开关、状态、locale、样式）、`scripts/test.mjs`、`scripts/host-contract.mjs`、`scripts/client-test.mjs`、`package.json`（`1.6.0` → `1.7.0`）、`README.md`、本文件。
+- 未改动 `preset.js`、`cordis.patch.yml`、`index.js` 路由与 `tools.json` 结构。
+- 上一节记录的“设置页暂不渲染 `skills` 字段”自本节起不再适用。
+
+### 验证结果
+
+- `node --check` 通过（`config.js`、`client.js`、三个测试脚本）。
+- `npm test`：preset 逻辑 21 组与 client smoke 全部通过。
+- `npm run build`：通过（layout / dependencies / manifest / parse / `npm test` / host contract）；新增的 POST/PATCH `skills` 断言全部通过。
+- 插件版本 `1.7.0`；README 版本声明仍为当前 Harness `0.2.2-rc.5`。
+- 运行时仍未验证：Host 半（`config.js` API 变更）与客户端半（新控件）都需要重启 DSH / 刷新页面后才能在设置页实际点击验证；按 `AGENTS.md` 4.2 结束本轮，重启后确认：设置页出现开关、切换后 `tools.json` 的 `skills` 立即变化、已启用包的 `skill` 工具与目录随开关显隐、非法值被 UI 阻断或 API 返回 400。

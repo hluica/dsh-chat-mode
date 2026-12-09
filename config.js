@@ -527,7 +527,7 @@ export function ensureConfigFile(env = process.env) {
 /**
  * Validate a settings-page add request and append a new pack.
  * @param {object} config - current normalized configuration.
- * @param {unknown} input - `{ label, tools, guidance? }`.
+ * @param {unknown} input - `{ label, tools, guidance?, skills? }`.
  * @returns {{ ok: boolean, config?: object, pack?: object, errors: Array<{path: string, message: string}> }}
  */
 export function appendToolPack(config, input) {
@@ -541,6 +541,8 @@ export function appendToolPack(config, input) {
   const guidance = input.guidance === undefined ? '' : input.guidance;
   if (typeof guidance !== 'string') errors.push({ path: 'guidance', message: '提示词必须是字符串' });
   else if (guidance.length > MAX_GUIDANCE_LENGTH) errors.push({ path: 'guidance', message: `不能超过 ${MAX_GUIDANCE_LENGTH} 个字符` });
+  const skills = input.skills === undefined ? false : input.skills;
+  if (typeof skills !== 'boolean') errors.push({ path: 'skills', message: 'skills 必须是布尔值' });
   if (!Array.isArray(input.tools) || input.tools.length === 0) {
     errors.push({ path: 'tools', message: '至少选择一个工具' });
   }
@@ -568,10 +570,9 @@ export function appendToolPack(config, input) {
   do {
     id = `pack-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
   } while (config.tools.some((pack) => pack.id === id));
-  // New packs declare no skill-catalog access; a pack that genuinely serves
-  // skills sets `skills: true` in the configuration file (the settings page
-  // gains a toggle in a later revision).
-  const pack = { id, label, icon: 'default', tools: names, skills: false, guidance };
+  // The settings page can now declare skill-catalog access while creating a
+  // pack; a pack created without the flag defaults to no catalog access.
+  const pack = { id, label, icon: 'default', tools: names, skills, guidance };
   const normalized = normalizeConfig({ version: CONFIG_VERSION, tools: [...config.tools, pack] });
   if (!normalized.ok) return { ok: false, errors: normalized.errors };
   return { ok: true, config: normalized.config, pack };
@@ -580,13 +581,13 @@ export function appendToolPack(config, input) {
 /**
  * Apply a settings-page patch to one existing pack.
  *
- * Only the guidance and the hidden flag are editable from the page; the menu
- * name, tools, icon, and skills declaration stay as created (or as edited by
+ * The guidance, the hidden flag, and the skills declaration are editable from
+ * the page; the menu name, tools, and icon stay as created (or as edited by
  * hand in the file).
  *
  * @param {object} config - current normalized configuration.
  * @param {string} id - target pack id.
- * @param {{ guidance?: unknown, hidden?: unknown }} patch - supported fields.
+ * @param {{ guidance?: unknown, hidden?: unknown, skills?: unknown }} patch - supported fields.
  * @returns {{ ok: boolean, config?: object, pack?: object, notFound?: boolean, errors: Array<{path: string, message: string}> }}
  */
 export function updateToolPack(config, id, patch) {
@@ -599,7 +600,9 @@ export function updateToolPack(config, id, patch) {
     return { ok: false, errors: [{ path: '$', message: '请求体必须是对象' }] };
   }
   const next = { ...target };
+  let requested = false;
   if (patch.guidance !== undefined) {
+    requested = true;
     if (typeof patch.guidance !== 'string') {
       errors.push({ path: 'guidance', message: '提示词必须是字符串' });
     } else if (patch.guidance.length > MAX_GUIDANCE_LENGTH) {
@@ -609,6 +612,7 @@ export function updateToolPack(config, id, patch) {
     }
   }
   if (patch.hidden !== undefined) {
+    requested = true;
     if (typeof patch.hidden !== 'boolean') {
       errors.push({ path: 'hidden', message: 'hidden 必须是布尔值' });
     } else if (patch.hidden) {
@@ -617,8 +621,18 @@ export function updateToolPack(config, id, patch) {
       delete next.hidden;
     }
   }
-  if (patch.guidance === undefined && patch.hidden === undefined) {
-    errors.push({ path: '$', message: '只支持修改 guidance 或 hidden' });
+  if (patch.skills !== undefined) {
+    requested = true;
+    if (typeof patch.skills !== 'boolean') {
+      errors.push({ path: 'skills', message: 'skills 必须是布尔值' });
+    } else if (patch.skills) {
+      next.skills = true;
+    } else {
+      next.skills = false;
+    }
+  }
+  if (!requested) {
+    errors.push({ path: '$', message: '只支持修改 guidance、hidden 或 skills' });
   }
   if (errors.length > 0) return { ok: false, errors };
   const normalized = normalizeConfig({

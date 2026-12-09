@@ -123,6 +123,10 @@ assert.equal(dictionary.chatMode.zh['settings.nav'], 'Chat Mode工具配置')
 assert.equal(dictionary.chatMode.zh['settings.hide'], '隐藏')
 assert.equal(dictionary.chatMode.zh['settings.submit'], '提交')
 assert.equal(dictionary.chatMode.zh['settings.discard'], '放弃更改')
+assert.equal(dictionary.chatMode.zh['settings.skillsToggle'], '本工具包存在相关技能')
+assert.ok(dictionary.chatMode.en['settings.skillsToggle'], 'en skills toggle label registered')
+assert.ok(dictionary.chatMode.zh['settings.skillsHint'], 'zh skills toggle hint registered')
+assert.ok(dictionary.chatMode.zh['settings.addSkillsHint'], 'zh add-form skills hint registered')
 assert.equal(styles.length, 1, 'style element injected')
 
 const t = (key, args) => args === undefined ? key : `${key}(${JSON.stringify(args)})`

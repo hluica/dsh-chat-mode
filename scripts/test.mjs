@@ -738,6 +738,63 @@ const TEST_TOOL = 'team_task_create'
   })
   assert.equal(claimed.ok, false, 'the skill tool is owned by the composition')
   assert.match(configModule.errorText(claimed.errors), /内置工具/u)
+
+  // The settings page can declare the flag while adding a pack; the default
+  // stays off and a non-boolean value is rejected.
+  const appended = configModule.appendToolPack(configModule.defaultConfig(), {
+    label: '带技能包',
+    tools: [TEST_TOOL],
+    skills: true,
+  })
+  assert.equal(appended.ok, true, appended.errors === undefined ? '' : configModule.errorText(appended.errors))
+  assert.equal(appended.pack.skills, true)
+
+  const appendedDefault = configModule.appendToolPack(configModule.defaultConfig(), {
+    label: '普通包',
+    tools: [TEST_TOOL],
+  })
+  assert.equal(appendedDefault.ok, true)
+  assert.equal(appendedDefault.pack.skills, false)
+
+  const appendedBad = configModule.appendToolPack(configModule.defaultConfig(), {
+    label: '坏包',
+    tools: [TEST_TOOL],
+    skills: 'yes',
+  })
+  assert.equal(appendedBad.ok, false)
+  assert.match(configModule.errorText(appendedBad.errors), /skills/u)
+}
+
+// 21. The settings-facing skills toggle takes effect through the same
+// config-changed path: enabling it reveals the loader for an already-enabled
+// pack, clearing it hides the loader again, and a non-boolean is rejected.
+{
+  resetConfig()
+  const SKILL = configModule.SKILL_TOOL_NAME
+  const h = await boot({ tools: ['bash', 'web_search', SKILL, WOLFRAM_EVALUATOR] })
+  h.handlers.get('agent/created')({ agent: h.agent, source: 'startup' })
+  h.runCommand('chat-tools', ' wolfram on')
+  assert.ok(!h.restrictions.at(-1).filter.deny.includes(SKILL), 'the default skills pack reveals the loader')
+  assert.match(h.variables.get('chat_tool_guidance')({ agent: h.agent }), /技能目录/u)
+
+  const off = configModule.updateToolPack(configModule.getToolsConfig().config, 'wolfram', { skills: false })
+  assert.equal(off.ok, true, off.errors === undefined ? '' : configModule.errorText(off.errors))
+  setConfig(off.config)
+  h.handlers.get('chat-mode/config-changed')()
+  assert.ok(h.restrictions.at(-1).filter.deny.includes(SKILL), 'clearing skills hides the loader immediately')
+  assert.doesNotMatch(h.variables.get('chat_tool_guidance')({ agent: h.agent }), /技能目录/u)
+
+  const on = configModule.updateToolPack(configModule.getToolsConfig().config, 'wolfram', { skills: true })
+  assert.equal(on.ok, true, on.errors === undefined ? '' : configModule.errorText(on.errors))
+  setConfig(on.config)
+  h.handlers.get('chat-mode/config-changed')()
+  assert.ok(!h.restrictions.at(-1).filter.deny.includes(SKILL), 'restoring skills reveals the loader again')
+  assert.match(h.variables.get('chat_tool_guidance')({ agent: h.agent }), /技能目录/u)
+
+  const bad = configModule.updateToolPack(configModule.getToolsConfig().config, 'wolfram', { skills: 'yes' })
+  assert.equal(bad.ok, false)
+  assert.match(configModule.errorText(bad.errors), /skills/u)
+  resetConfig()
 }
 
 console.log('chat-mode preset: all logic checks passed')
