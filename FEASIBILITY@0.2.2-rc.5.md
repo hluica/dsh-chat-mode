@@ -960,4 +960,12 @@ Chat 不挂载 `tool-jobs`，Agent 工具列表里没有 `job_output` / `job_lis
 - `npm test`：preset 逻辑 21 组与 client smoke 全部通过。
 - `npm run build`：通过（layout / dependencies / manifest / parse / `npm test` / host contract）；新增的 POST/PATCH `skills` 断言全部通过。
 - 插件版本 `1.7.0`；README 版本声明仍为当前 Harness `0.2.2-rc.5`。
-- 运行时仍未验证：Host 半（`config.js` API 变更）与客户端半（新控件）都需要重启 DSH / 刷新页面后才能在设置页实际点击验证；按 `AGENTS.md` 4.2 结束本轮，重启后确认：设置页出现开关、切换后 `tools.json` 的 `skills` 立即变化、已启用包的 `skill` 工具与目录随开关显隐、非法值被 UI 阻断或 API 返回 400。
+
+**运行时验证（2026-12-09，重启后）**：用户重启 DSH 后在新 chat 会话 `session-41db5e16-c086-4c8d-b6c1-9830513ed997`（cwd `.../deepseek-harness/chat-mode`，首轮前 `/chat-tools wolfram on`）验证“启用 Wolfram、关闭本工具包存在相关技能”的组合。实际观测：
+
+- `~/.dsh/dsh-chat-mode/tools.json` 中 Wolfram 包为 `"skills": false`（由设置页开关经 PATCH 写入，说明开关的保存路径已走通）。
+- 该轮 `request/header` 含全部 `mcp__WolframLanguage__*`，不含 `skill`；`user/message` 只有 user / runtime-context / time-context，没有 `skill-catalog` 快照；`system/message` 含 Wolfram guidance，但没有“技能目录（skill catalog）”平台说明。
+- 该轮没有工具调用（用户刻意选择无需 Wolfram 的主题），因此 `skill` 正文加载与空目录替换未出现。
+- 与上一轮的 `session-52184a9c`（`skills: true`）对照：开启时 `skill` 与技能目录出现，关闭时消失，off 路径与既有 on 路径一致。
+
+未直接观测的项：点击开关本身的 UI 交互细节（`tools.json` 的 `skills: false` 与 PATCH 契约已证明保存路径）；开启后下一轮目录即时重现的动态过程；`skill` 正文加载；默认（未启用 Wolfram）时隐藏。结论：设置页开关的持久化与 off 路径在真实会话中生效，未发现需要修复的问题；插件保持 `1.7.0`，本轮无代码变更，仅回填本记录。
