@@ -420,7 +420,7 @@ const TEST_TOOL = 'team_task_create'
   const allowed = await guard({ agent: h.agent, name: WOLFRAM_EVALUATOR }, async () => ({ kind: 'allow' }))
   assert.equal(allowed.kind, 'allow')
   assert.match(h.variables.get('chat_tool_guidance')({ agent: h.agent }), /Wolfram 工具/u)
-  assert.match(h.variables.get('chat_tool_guidance')({ agent: h.agent }), /wolfram-\*/u)
+  assert.match(h.variables.get('chat_tool_guidance')({ agent: h.agent }), /wolfram-language/u)
 
   const disabled = h.runCommand('chat-tools', ' wolfram off')
   assert.equal(disabled.kind, 'success')
@@ -568,10 +568,11 @@ const TEST_TOOL = 'team_task_create'
   assert.equal(updated.ok, true)
   setConfig(updated.config)
   h.handlers.get('chat-mode/config-changed')()
-  assert.equal(
-    h.variables.get('chat_tool_guidance')({ agent: h.agent }),
-    '自定义 Wolfram 指引：仅在复杂计算时调用。',
-  )
+  const guidance = h.variables.get('chat_tool_guidance')({ agent: h.agent })
+  assert.match(guidance, /^自定义 Wolfram 指引：仅在复杂计算时调用。/u)
+  // The Wolfram pack declares skills, so the platform catalog note follows the
+  // pack guidance in the same `chat_tool_guidance` block.
+  assert.match(guidance, /技能目录（skill catalog）/u)
   resetConfig()
 }
 
@@ -607,6 +608,136 @@ const TEST_TOOL = 'team_task_create'
     assert.equal(rejected.ok, false, `${name} must be rejected`)
     assert.match(configModule.errorText(rejected.errors), /始终注入/u)
   }
+}
+
+// 18. The mounted `skill` tool follows the pack-level skills declaration: the
+// default Wolfram pack declares it, so the tool and catalog stay hidden while
+// the pack is off and become visible once it is enabled. The platform catalog
+// note joins `chat_tool_guidance` in the same step.
+{
+  const SKILL = configModule.SKILL_TOOL_NAME
+  const h = await boot({ tools: ['bash', 'web_search', SKILL, WOLFRAM_EVALUATOR] })
+  h.handlers.get('agent/created')({ agent: h.agent, source: 'startup' })
+  assert.deepEqual(h.restrictions[0].filter, {
+    deny: ['bash', 'web_search', WOLFRAM_EVALUATOR, SKILL],
+  })
+
+  const guard = h.handlers.get('tools/pre-execute')
+  const denied = await guard({ agent: h.agent, name: SKILL }, async () => ({ kind: 'allow' }))
+  assert.equal(denied.kind, 'deny')
+  assert.match(denied.reason, /skill/u)
+
+  const enabled = h.runCommand('chat-tools', ' wolfram on')
+  assert.equal(enabled.kind, 'success')
+  assert.deepEqual(h.restrictions.at(-1).filter, { deny: ['bash', 'web_search'] })
+  const allowed = await guard({ agent: h.agent, name: SKILL }, async () => ({ kind: 'allow' }))
+  assert.equal(allowed.kind, 'allow')
+
+  const guidance = h.variables.get('chat_tool_guidance')({ agent: h.agent })
+  assert.match(guidance, /Wolfram 工具/u)
+  assert.match(guidance, /技能目录（skill catalog）/u)
+  assert.match(guidance, /全局所有可用技能/u)
+  assert.match(guidance, /应当忽略/u)
+
+  const disabled = h.runCommand('chat-tools', ' wolfram off')
+  assert.equal(disabled.kind, 'success')
+  assert.deepEqual(h.restrictions.at(-1).filter, {
+    deny: ['bash', 'web_search', WOLFRAM_EVALUATOR, SKILL],
+  })
+  assert.equal(h.variables.get('chat_tool_guidance')({ agent: h.agent }), '')
+}
+
+// 19. `skills` is a generic custom-pack field, not a Wolfram special case: a
+// non-Wolfram pack that declares it enables the loader, and packs without the
+// declaration never do.
+{
+  const SKILL = configModule.SKILL_TOOL_NAME
+  const defaultDoc = configModule.defaultConfig()
+  setConfig({
+    version: 1,
+    tools: [
+      ...defaultDoc.tools,
+      {
+        id: 'pack-skills',
+        label: '技能包',
+        icon: 'default',
+        tools: [TEST_TOOL],
+        skills: true,
+        guidance: '技能包：仅在任务需要时使用。',
+      },
+      {
+        id: 'pack-plain',
+        label: '普通包',
+        icon: 'default',
+        tools: ['team_task_update'],
+      },
+    ],
+  })
+
+  const h = await boot({ tools: ['bash', 'web_search', SKILL, TEST_TOOL, 'team_task_update'] })
+  h.handlers.get('agent/created')({ agent: h.agent, source: 'startup' })
+  assert.ok(h.restrictions[0].filter.deny.includes(SKILL), 'skills stay gated initially')
+
+  const plain = h.runCommand('chat-tools', ' pack-plain on')
+  assert.equal(plain.kind, 'success')
+  assert.ok(h.restrictions.at(-1).filter.deny.includes(SKILL), 'a pack without skills must not reveal the loader')
+  assert.equal(h.variables.get('chat_tool_guidance')({ agent: h.agent }), '')
+
+  h.runCommand('chat-tools', ' pack-plain off')
+  const skills = h.runCommand('chat-tools', ' pack-skills on')
+  assert.equal(skills.kind, 'success')
+  assert.ok(!h.restrictions.at(-1).filter.deny.includes(SKILL), 'a skills pack lifts the loader mask')
+  const guidance = h.variables.get('chat_tool_guidance')({ agent: h.agent })
+  assert.match(guidance, /技能包：仅在任务需要时使用。/u)
+  assert.match(guidance, /技能目录（skill catalog）/u)
+
+  // Hiding the skills pack suspends the loader and the note again.
+  const hidden = configModule.updateToolPack(
+    configModule.getToolsConfig().config,
+    'pack-skills',
+    { hidden: true },
+  )
+  assert.equal(hidden.ok, true)
+  setConfig(hidden.config)
+  h.handlers.get('chat-mode/config-changed')()
+  assert.ok(h.restrictions.at(-1).filter.deny.includes(SKILL), 'a hidden skills pack must gate the loader')
+  assert.equal(h.variables.get('chat_tool_guidance')({ agent: h.agent }), '')
+  resetConfig()
+}
+
+// 20. Configuration contract for the pack-level `skills` flag: the shipped
+// Wolfram pack defaults to true (including legacy documents without the field),
+// every other pack opts in, a non-boolean value is rejected, and packs cannot
+// claim the composition-owned `skill` tool by name.
+{
+  const defaultDoc = configModule.defaultConfig()
+  assert.equal(defaultDoc.tools[0].id, 'wolfram')
+  assert.equal(defaultDoc.tools[0].skills, true)
+
+  const legacy = configModule.normalizeConfig({
+    version: 1,
+    tools: [
+      { id: 'wolfram', label: 'Wolfram', icon: 'wolfram', prefix: configModule.WOLFRAM_PREFIX },
+      { id: 'pack-x', label: 'X', icon: 'default', tools: [TEST_TOOL] },
+    ],
+  })
+  assert.equal(legacy.ok, true)
+  assert.equal(legacy.config.tools[0].skills, true, 'legacy Wolfram pack keeps catalog access')
+  assert.equal(legacy.config.tools[1].skills, false, 'other packs default to no catalog access')
+
+  const bad = configModule.normalizeConfig({
+    version: 1,
+    tools: [{ id: 'pack-y', label: 'Y', icon: 'default', tools: ['team_task_update'], skills: 'yes' }],
+  })
+  assert.equal(bad.ok, false)
+  assert.match(configModule.errorText(bad.errors), /skills/u)
+
+  const claimed = configModule.normalizeConfig({
+    version: 1,
+    tools: [{ id: 'pack-z', label: 'Z', icon: 'default', tools: [configModule.SKILL_TOOL_NAME] }],
+  })
+  assert.equal(claimed.ok, false, 'the skill tool is owned by the composition')
+  assert.match(configModule.errorText(claimed.errors), /内置工具/u)
 }
 
 console.log('chat-mode preset: all logic checks passed')

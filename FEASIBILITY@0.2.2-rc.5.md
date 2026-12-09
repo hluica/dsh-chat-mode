@@ -768,3 +768,142 @@ Chat 不挂载 `tool-jobs`，Agent 工具列表里没有 `job_output` / `job_lis
 - 模型按提示对同一命令携带 `sandbox_permissions: danger-full-access` 与中文 `justification` 重试；日志出现 `approval/asked`（toolName `bash`）与 `approval/decided { outcome: "allowed-once" }`。
 - 重试结果为 `-rw-r--r-- ... /Users/hanluica/Downloads/dsh_tool_test_empty_file.txt`，退出成功，证明单条命令提权链路真实可用。
 - 该会话也暴露了第 2 条问题（`run_in_background` 被宣传但没有 `job_*` 控制）；修复已落地为 `enableRunInBackground: false`，属于 schema 层变化，需再重启一次 DSH 才能确认参数消失。除此之外，用户已确认 UI、提示词、工具列表与提权均符合预期。
+
+---
+
+# 对话模式接入内置技能注册表（2026-12-09）
+
+## 2026-12-09 skills 插件在 chat preset 中的配置需求调查
+
+### 目的与范围
+
+**背景**：`@local/dsh-wolfram-mcp` 0.2.0 改为通过 `ctx.skills.registerProvider()` 把随包的四个 Wolfram 技能注册为**内置技能**（provider 名 `dsh-wolfram-mcp`，`source: 'bundled'`、`rank: 600`），不再向 `$DSH_HOME/skills` 写入副本。对话模式（Agent preset `chat`）的 `cordis.patch.yml` 没有挂载任何 skill 相关插件，`config.js` 的 `WOLFRAM_GUIDANCE` 仍提示模型读取 `~/.dsh/skills/wolfram-*/SKILL.md`；本机该目录已无 `wolfram-*` 子目录，指引指向不存在的文件。
+
+**目标**：查清 skills 相关插件在当前 0.2.2-rc.5 组合中的归属与启用方式，判定 chat preset 是否需要手动声明；若需要，给出最小声明、与现有“工具默认关闭、按需启用”机制的配合方式及迁移影响。
+
+**边界**：本轮只做调查与方案，不改代码、不改 profile、不改 `dsh-wolfram-mcp`。是否接入 skills、以及“技能可用性是否绑定 Wolfram 工具包”留待确认轮决定。
+
+---
+
+### 可行性
+
+#### 1. 模型侧消费方必须由 preset 手动声明
+
+- `@deepseek-ai/dsh-base/cordis.patch.yml` 在根组合插入三行：`skill`（`@deepseek-ai/dsh-skill`，注册表）、`skill-filesystem`（本地 provider）、`tool-skill`（会话目录与 `skill` 工具）。
+- `@deepseek-ai/dsh-web-app/cordis.patch.yml` 保留注册表、禁用另外两行，注释写明：“`skill` 注册表留在 host plane……base 的 host `skill-filesystem` 行在这里被禁用（preset 自管本地发现），`tool-skill` 才是 preset 挂载后其 agent 获得目录与 loader 的插件”。对应条目为 `- id: skill-filesystem / disabled: true` 与 `- id: tool-skill / disabled: true`。
+- 运行时核对（Inspect `Config.listConfigs`）：`include:skill` 已挂载并可供 Config schema；`include:skill-filesystem` 与 `include:tool-skill` 均为 `inactive`。
+- 随附 preset 中，`standard` / `ptc` / `cordis` 都在 `config.plugins` 显式挂载 `skill-filesystem` 与 `tool-skill`；`minimal` 没有。`@deepseek-ai/dsh-agent-preset` 只按声明加载子插件（`README.zh.md`：`plugins` 必填），没有自动补齐 skills 的机制。
+
+**结论**：`@deepseek-ai/dsh-tool-skill` 属于必须手动在 preset 中声明的插件；`@deepseek-ai/dsh-skill` 由 host plane 常驻，无需声明。
+
+#### 2. host plane 注册的 provider 对 preset 可见，无需在 preset 再挂 provider
+
+- `@deepseek-ai/dsh-skill` 与 `docs/subsystems/skills.zh.md` 规定注册按 scope 分层：宿主行与 repository 插件进全局层，由 preset 常驻组合挂载的插件进该 preset 层；读取合并全局层与观察 scope 的链。
+- `@local/dsh-wolfram-mcp` 在 apply 时注册 provider（`lib/runtime.js` 的 `ctx.skills.registerProvider(() => provider)`），`lib/skills.js` 以 `source: 'bundled'`、`rank: 600` 提供 `src/Skills/` 下的四个技能。
+- 实证：`cordis` preset 会话的持久 `available_skills` 目录含 `wolfram-debugging`、`wolfram-language`、`wolfram-notebooks`、`wolfram-paclets`；同一目录还含 `office` / `office-docx` / `office-pptx` / `office-xlsx`（来自 host plane 的 `@deepseek-ai/dsh-skill-office`，见 `dsh-web-app` patch 的 `skill-office` 行）。
+- 因此 chat preset 只挂 `tool-skill` 即可看到四个 Wolfram 技能；不挂 `dsh-skill`、不挂 `skill-filesystem` 也能生效。
+
+#### 3. chat preset 目前没有任何 skill 消费方，且既有指引已失效
+
+- `cordis.patch.yml` 的预设 `plugins` 无 skill 行（persona、time-context、tool-fs、tool-fs-search、tool-ask-user、tool-web、compaction、tool-bash、tool-pwsh、chat-mode）。
+- 实证：本机 chat 会话（`agentPreset: chat`，cwd `.../deepseek-harness/chat-mode`，最新 `session-edac6300-b38c-4ae1-9b52-d0d3a40c28b4`）的会话日志中没有 `available_skills`，也没有 `skill` 工具调用记录。
+- `persona.complete: true` 只抑制工具插件贡献的 system prompt section；`tool-skill` 的目录是 `agent/pre-step` 注入的持久 user 消息（`dsh-tool-skill` README 的“目录生命周期”），不受 `complete` 影响。
+- `$DSH_HOME/skills` 当前只有 `.DS_Store`（无 `wolfram-*`），而 `config.js` 的 `WOLFRAM_GUIDANCE` 与本机 `~/.dsh/dsh-chat-mode/tools.json` 仍写着“技能文档位于 `~/.dsh/skills/wolfram-*/`……先阅读 SKILL.md”，模型照做会读到不存在的文件。
+
+#### 4. 现有 restriction 机制足以把 `skill` 纳入按需启用
+
+- `dsh-tool-skill` 在 `agent/pre-step` 以 `ctx.tools.get(skillTool.name, agent) === skillTool` 判断自己注册的工具是否可见；被 restriction 隐藏或遮蔽时不发布目录，已发布过则追加空目录停用旧名（`dsh-tool-skill` README）。
+- chat preset 的 `applyRestrictions()` 在 Agent scope 调用 `agent.ctx.tools.restrict({ deny })`；`dsh-tools` 的 `restrict()` 只接受 `view(scope).restrictableNames` 中的名字（全局与祖先层工具，Agent 自身注册除外），未知名字直接抛错。`skill` 由 preset 层注册，属于 Agent 的继承工具，因此可被 Agent scope 的 restriction 隐藏。
+- 由此有两点实现约束：① `skill` 是 preset 层工具，`ctx.tools.definitions()` 的全局视图看不到它，发现要基于 `agent.ctx.tools.get('skill', agent)`；② 一旦被自己 deny，`get()` 会读不到它，需按现有 builtin pack 的做法把首次成功发现缓存进 `entry.known`，否则后续 reapply 会把 `skill` 从 deny 列表丢掉。
+
+---
+
+### 核心进路
+
+**选定方案（待确认）**：在 chat preset 声明 `tool-skill`，让 `skill` 跟随 Wolfram 工具包开关；不挂 `skill-filesystem`，不改 `dsh-skill`。
+
+1. `cordis.patch.yml`：预设 `plugins` 增加 `- id: tool-skill / name: '@deepseek-ai/dsh-tool-skill'`，位置与 `standard` 对齐（fs 工具之后）。
+2. `preset.js`：把 `skill` 归入 Wolfram 能力——`packForTool` / `isGated` 让 `skill` 由 Wolfram 包判定；`applyRestrictions()` 在 Wolfram 包不存在 / 未启用 / 被隐藏时把已发现的 `skill` 加入 deny，发现走 `agent.ctx.tools.get('skill', agent)` 并缓存；`tools/pre-execute` 兜底同步生效。
+3. `config.js`：重写 `WOLFRAM_GUIDANCE` 的技能段落——删除 `~/.dsh/skills` 路径，改为“需要细节时调用 `skill` 工具加载 `wolfram-language` / `wolfram-notebooks` / `wolfram-paclets` / `wolfram-debugging`”，并注明本模式只加载 `wolfram-*`（其他技能对应工具不可用）。默认配置只影响新安装；已存在的 `tools.json`（本机已被用户改过）不会被自动重写。
+4. `scripts/host-contract.mjs` 增加 patch 断言（挂载 `tool-skill`、不挂 `dsh-skill` / `skill-filesystem`）；`scripts/test.mjs` 增加默认 deny 含 `skill`、启用 Wolfram 后解除、guidance 文本等用例。
+5. `package.json` → `1.6.0`；`peerDependencies` 建议收紧到 `^0.2.2-rc.5`（组合依赖“Web surface 禁用 host `tool-skill`、preset 自挂”的布局）；README 更新“不提供技能工具”的边界、工作原理、故障排查与版本契约。
+
+**备选方案**：
+
+| 方案 | 做法 | 优点 | 代价 |
+| --- | --- | --- | --- |
+| A（选定） | 挂 `tool-skill`，`skill` 随 Wolfram 包门控 | 不新增菜单项与投影状态；默认零目录 / token；与旧行为（只有 Wolfram 指引提到技能）一致 | Wolfram 包未启用时技能不可用；office 技能会随 Wolfram 一并进入目录 |
+| B | 挂 `tool-skill`，新增第三个 builtin pack“技能”独立开关 | 语义最清晰，技能可独立启用 | 需改投影 `stateVersion`、wire schema、`/chat-tools` 语法、客户端菜单与 locale、state API；改动面大 |
+| C | 挂 `tool-skill`，不门控，`skill` 常驻 | 改动最小 | 每个 chat 会话都带 skill schema 与目录（本机将是 4 wolfram + 4 office），与“默认关闭”冲突 |
+| D | 不接 skills，只删除失效路径指引 | 改动最小，保持“无技能”设计 | 四个 Wolfram 技能在对话模式不可用；MCP 工具本身仍可用 |
+
+---
+
+### 问题与解决办法
+
+1. **office 技能进入目录**：`skill-office` 是 host plane provider，任何挂 `tool-skill` 的 preset 都会看到其四个技能，preset 侧无法过滤。拟定修法：方案 A 在 `WOLFRAM_GUIDANCE` 中限定“只加载 `wolfram-*`”，并在 README 边界中说明；若用户不能接受 office 技能出现在对话模式目录里，只能选方案 D。
+2. **Wolfram 包未启用时技能不可用**：包括 MCP 掉线但会话语义上“曾启用”的场景（工具仍可见，但菜单项因不可用而隐藏）。拟定修法：门控只看 Wolfram 包的启用 / 隐藏状态（`packEnabled`），不看工具可用性，这样安装类技能在 MCP 不可用时仍可加载；若用户希望“完全独立于 Wolfram 控制技能”，选方案 B。
+3. **已存在的 `tools.json` 指引不会自动更新**：本机文件含用户追加的“只使用 Wolfram Language 命令请求 Wolfram 计算”等两条；按内容完全匹配做迁移会覆盖用户编辑，风险高。拟定修法：不改写用户文件，README 说明在设置页“提交”新文本或手工编辑；如用户要求，可另立一次性迁移脚本（默认不启用）。
+4. **`skill` 的发现与自身 deny 冲突**：`restrict()` 拒绝未知名字，而 `get()` 会被自己的 deny 影响。拟定修法：复用 builtin pack 的 `entry.known` 缓存，仅在首次成功发现时把 `skill` 计入 deny；`tools/change` 触发的 reapply 优先读缓存。
+5. **版本与重启**：preset 组合与预设插件变化无法只靠刷新页面生效；按 `AGENTS.md` 4.2，阶段二完成静态 / 构建检查与文档后提示用户重启，重启后在新 chat 会话验证：默认无目录与 `skill` 工具、启用 Wolfram 后目录出现、`skill('wolfram-language')` 可加载、关闭后目录被空目录替换。
+
+**待确认**：
+
+1. 是否采用方案 A（`skill` 随 Wolfram 包门控）？
+2. 是否同意不挂 `skill-filesystem`（即对话模式不扫描 `~/.dsh/skills`、项目与自定义 skill 根）？
+3. 是否同意把 `peerDependencies` 收紧到 `^0.2.2-rc.5`？
+
+### 实施记录（2026-12-09）
+
+用户同意方案方向，并调整了两处设计：
+
+1. 把“skills 是否可见”改为**所有自定义工具包的通用配置**（`skills: boolean`），为未来其他带技能的工具包预留适配；本轮只实现代码逻辑，设置页 UI 以后再补；
+2. 在 `chat_tool_guidance` 插入块中，只要启用了任一包含 skills 的工具包，就自动追加一条平台说明：技能目录是全局所有可用技能的合并结果，其中可能有本模式未启用或不需要的技能，应当忽略。
+
+#### 实际改动
+
+- `cordis.patch.yml`：预设 `plugins` 在 `tool-fs-search` 之后新增 `tool-skill`（`@deepseek-ai/dsh-tool-skill`）；不挂 `@deepseek-ai/dsh-skill`（host plane 常驻），不挂 `@deepseek-ai/dsh-skill-filesystem`。
+- `config.js`：
+  - 新增 `SKILL_TOOL_NAME = 'skill'`，并把它加入 `BUILTIN_TOOL_NAMES`（配置校验与设置页候选排除，防止自定义包用 `tools` 抢占）。
+  - 包 schema 增加可选 `skills: boolean`；校验必须是布尔值；缺省规则为 `id === 'wolfram' ? true : false`，旧 `tools.json` 无需重写即可保留 Wolfram 技能访问，其他包默认关闭。
+  - `defaultConfig()` 的 Wolfram 包写入 `skills: true`；`appendToolPack()` 新建包写入 `skills: false`；`updateToolPack()` 只改 guidance / hidden，保留 `skills`。
+  - `WOLFRAM_GUIDANCE` 的技能条目改为“调用 `skill` 工具加载 `wolfram-language` / `wolfram-notebooks` / `wolfram-paclets` / `wolfram-debugging`”，删除失效的 `~/.dsh/skills/wolfram-*/SKILL.md` 路径。
+- `preset.js`：
+  - 新增 `SKILLS_GUIDANCE` 平台说明与 `skillsEnabled(state, packs)`（任一 `kind === 'custom' && skills === true && packEnabled`）。
+  - `isGated()` / `gateReason()` 增加 `skill` 分支：没有启用的 skills 包时，`tools/pre-execute` 也拒绝调用。
+  - `applyRestrictions()` 在 pack deny 之后、`skillsEnabled` 为 false 时追加 `skill`；发现走 `agent.ctx.tools.get('skill', agent)`，按 builtin pack 的 `entry.known` 方式缓存首次成功结果（空结果不缓存，便于晚注册重试）。
+  - `chat_tool_guidance` provider 在 pack guidance 之后追加一次 `SKILLS_GUIDANCE`（仅当 `skillsEnabled`），与具体包无关。
+- `scripts/test.mjs`：更新第 9、15 组断言；新增第 18 组（Wolfram 默认 `skills: true` 的开关/兜底/平台说明/关闭收回）、第 19 组（非 Wolfram 包的 `skills` 字段、普通包不解除、隐藏包收回）、第 20 组（默认值、旧配置推断、非布尔拒绝、`skill` 保留名）。
+- `scripts/host-contract.mjs`：新增 patch 断言（挂载 `tool-skill`、不挂 `dsh-skill` / `skill-filesystem`）、默认配置 `skills: true`、缺省推断、`skill` 保留名、POST 新包 `skills: false`。
+- `package.json`：`1.5.0` → `1.6.0`；`peerDependencies` `^0.2.2-rc.2` → `^0.2.2-rc.5`（依赖 Web surface 禁用 host `tool-skill`、preset 自挂的布局）。
+- `README.md`：更新简介、默认状态、预设组合、工具按需启用（技能门控与发现缓存）、系统指令联动（新 Wolfram 条目与平台说明）、客户端控件（无 UI、新包 `skills:false`）、适用范围与边界（不挂 skill-filesystem、office 技能、技能来源）、故障排查、版本契约（`1.6.0`、`skills` 字段、`tool-skill` 行）。
+
+#### 与计划的差异及原因
+
+- 原计划把 `skill` 绑定到 Wolfram 包 id；按用户意见改为**通用的包级 `skills` 字段**，Wolfram 只是默认声明者，未来带技能的其他包无需改代码即可复用同一门控与平台说明。
+- 原计划没有平台级目录说明；按用户意见新增 `SKILLS_GUIDANCE`，位于 pack guidance 之后、每次 assembly 只注入一次。
+- 原计划未明确旧配置兼容；实现选择“Wolfram 缺省为 true”的读时推断，避免改写用户已编辑的 `tools.json`（本机文件含用户追加的两条 Wolfram 规则，按内容匹配迁移会覆盖用户编辑）。
+- 设置页本轮不加 `skills` 选项；新增包固定 `skills: false`，页面保存不会覆盖手改的 `skills` 值。
+
+#### 实际遇到的问题与解决办法
+
+1. `tools.restrict()` 会拒绝未知工具名，且自身的 deny 会让 `agent.ctx.tools.get('skill', agent)` 读不到该工具。若每次 reapply 都重新发现，会把 `skill` 从 deny 列表丢掉。修法：复用 builtin pack 的 `entry.known` 缓存，首次成功发现后记住；空结果不缓存，等 `tools/change` 重试。
+2. `skill` 是 preset 层工具，`ctx.tools.definitions()` 的全局视图看不到它。修法：只用 `agent.ctx.tools.get('skill', agent)` 发现；这与现有自定义包的 global view 发现路径不同，已在代码注释中说明原因。
+3. `skill` 若可被自定义包 `tools` 声明，会与包级 `skills` 门控形成两条竞争路径。修法：加入 `BUILTIN_TOOL_NAMES`，配置校验拒绝，设置页候选也不再列出。
+4. 用户自定义过 guidance 后，变量现在会多出平台技能说明；第 15 组测试从整串相等改为前缀匹配 + 断言包含平台说明，避免把用户编辑与平台说明耦合。
+5. `README` 的“不提供技能”“技能文档由插件安装”两处旧描述已与新机制冲突，已同步改写。
+
+#### 验证结果
+
+- `npm run build`：通过（layout / dependencies / manifest / parse / `npm test` / runtime host contract）。
+- `npm test`：`scripts/test.mjs` 20 组断言与 `scripts/client-test.mjs` 全部通过。
+- `scripts/host-contract.mjs`：新增 7 项断言通过；原有 API / 权限 / manifest 断言保持通过。
+- 插件版本 `1.6.0`；README 版本声明仍为当前 Harness `0.2.2-rc.5`。
+
+**运行时验证（待重启）**：本轮改动包含 preset 组合（新增 `tool-skill` 行）与 preset 半代码，刷新页面不足以生效。按 `AGENTS.md` 4.2，本轮完成后提示用户重启 DSH；重启后需在新 chat 会话确认：
+
+1. 默认（Wolfram 未勾选）模型工具列表没有 `skill`，会话中没有技能目录消息；
+2. 勾选 Wolfram 后下一次 step 出现 `skill` 工具与技能目录，`chat_tool_guidance` 含平台技能说明；
+3. 调用 `skill` 加载 `wolfram-language` 成功，正文来自插件内置 provider；
+4. 关闭 Wolfram 后 `skill` 再次隐藏，目录以空目录替换（旧名停用）；
+5. 手动把 `~/.dsh/dsh-chat-mode/tools.json` 的 Wolfram `guidance` 更新为 `skill` 用法后，旧路径不再出现。

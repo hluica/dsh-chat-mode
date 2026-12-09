@@ -59,6 +59,9 @@ export async function probeHost({ root, patchId, check }) {
     check('persona describes one-shot shell calls and escalation', patch.includes('一次性调用') && patch.includes('sandbox_permissions'));
     check('persona is complete', patch.includes('complete: true'));
     check('persona references the chat tool guidance variable', patch.includes('{{chat_tool_guidance}}'));
+    check('preset mounts the skill loader', patch.includes("name: '@deepseek-ai/dsh-tool-skill'"), patch);
+    check('the skill registry stays host-plane', !patch.includes("name: '@deepseek-ai/dsh-skill'"), patch);
+    check('preset-local skill discovery is not mounted', !patch.includes("name: '@deepseek-ai/dsh-skill-filesystem'"), patch);
 
     const preset = await import(pathToFileURL(join(root, 'preset.js')).href);
     check('preset half exports apply()', typeof preset.apply === 'function');
@@ -130,6 +133,22 @@ export async function probeHost({ root, patchId, check }) {
     check('Host half materializes the default configuration file', existsSync(config.resolveConfigPath()), config.resolveConfigPath());
     check('Host half registers the guidance fallback', variables.length === 1 && variables[0][0] === 'chat_tool_guidance', JSON.stringify(variables.map(([name]) => name)));
     check('the guidance fallback is empty', variables[0][1]() === '', JSON.stringify(variables[0][1]()));
+
+    // ---- Pack-level skills declaration -----------------------------------
+    const shippedConfig = config.defaultConfig();
+    check('the shipped Wolfram pack declares skills', shippedConfig.tools[0]?.id === 'wolfram'
+      && shippedConfig.tools[0]?.skills === true, JSON.stringify(shippedConfig.tools[0]));
+    const normalizedPacks = config.normalizeConfig({
+      version: 1,
+      tools: [...shippedConfig.tools, { id: 'pack-x', label: 'X', icon: 'default', tools: ['team_task_create'] }],
+    });
+    check('packs without a skills declaration default to false', normalizedPacks.ok === true
+      && normalizedPacks.config.tools[1].skills === false, JSON.stringify(normalizedPacks));
+    const claimedSkill = config.normalizeConfig({
+      version: 1,
+      tools: [{ id: 'pack-skill', label: 'Skill', icon: 'default', tools: [config.SKILL_TOOL_NAME] }],
+    });
+    check('packs cannot claim the skill tool', claimedSkill.ok === false, JSON.stringify(claimedSkill.errors));
     check('Host half listens for session/created', typeof handlers.get('session/created') === 'function');
     check('Host half listens for session/event', typeof handlers.get('session/event') === 'function');
     check('Host half registers the tools route', routes.length === 1
@@ -232,6 +251,7 @@ export async function probeHost({ root, patchId, check }) {
       && addedPack.guidance === '团队任务工具：仅在用户要求时使用。'
       && Array.isArray(addedPack.tools)
       && addedPack.tools.includes('team_task_create'), added.body);
+    check('POST tools creates a pack without skill-catalog access', addedPack.skills === false, added.body);
     check('POST tools emits the configuration-change event', emitted.includes('chat-mode/config-changed'), JSON.stringify(emitted));
 
     const stateAfterAdd = payload(await request('/dsh-chat-mode/api/state'));

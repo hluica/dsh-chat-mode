@@ -15,10 +15,16 @@
  *
  * A pack is one Tools-menu item and one or more model-facing tools:
  *
- *     { id, label, icon, prefix?, tools?, guidance, hidden? }
+ *     { id, label, icon, prefix?, tools?, skills, guidance, hidden? }
  *
  * - `prefix` matches a dynamic tool family (the Wolfram MCP namespace);
  * - `tools` lists exact model-facing tool names;
+ * - `skills` declares that the pack's capability includes skill-catalog
+ *   access: while such a pack is enabled, the chat composition exposes the
+ *   `skill` tool and the platform guidance about the merged catalog. It is
+ *   `true` by default for the shipped Wolfram pack (whose 0.2.0 revision serves
+ *   its skills through the built-in skill registry) and `false` for every other
+ *   pack; the settings page does not edit it yet;
  * - `icon` selects a renderer from the Client half's icon table; unknown
  *   values fall back to the shared default icon;
  * - `guidance` is folded under the chat persona's `chat_tool_guidance`
@@ -58,10 +64,14 @@ export const WOLFRAM_PACK_ID = 'wolfram';
 /** Stable model-facing namespace of the Wolfram MCP server. */
 export const WOLFRAM_PREFIX = 'mcp__WolframLanguage__';
 
+/** Model-facing name of the skill loader tool the chat composition mounts. */
+export const SKILL_TOOL_NAME = 'skill';
+
 /**
  * Tool names owned by the built-in chat composition. They never appear in the
  * configuration file's `tools` lists and are excluded from the settings page's
- * candidate list.
+ * candidate list. `skill` is owned by the composition through the pack-level
+ * `skills` flag instead of any single pack.
  */
 export const BUILTIN_TOOL_NAMES = Object.freeze([
   'read',
@@ -76,6 +86,7 @@ export const BUILTIN_TOOL_NAMES = Object.freeze([
   'write',
   'edit',
   'apply_patch',
+  SKILL_TOOL_NAME,
 ]);
 
 /**
@@ -103,7 +114,7 @@ export const WOLFRAM_GUIDANCE = [
   '- 当前会话已启用 Wolfram Language 工具（mcp__WolframLanguage__*），它们已经出现在工具列表中，可直接调用，无需再向用户确认是否启用。',
   '- 当任务涉及心算容易出错或需要高可靠性的计算（复杂数值计算、符号推导、方程求解、数据处理、单位与科学实体换算、数学可视化、形式化验证等）时，应当调用 Wolfram 工具，而不是凭近似估算作答。',
   '- 当问题属于简单常识算术、观点讨论、创意写作、纯粹的语言任务，或定性解释即可满足需求时，直接以文字作答，不要调用 Wolfram 工具。',
-  '- Wolfram 技能文档位于 `~/.dsh/skills/wolfram-*/`（wolfram-language、wolfram-notebooks、wolfram-paclets、wolfram-debugging）；需要更详细的用法时，先阅读对应目录下的 SKILL.md。',
+  '- 需要更详细的用法时，调用 skill 工具加载 wolfram-language、wolfram-notebooks、wolfram-paclets 或 wolfram-debugging 技能，再按技能说明操作。',
 ].join('\n');
 
 /** Maximum characters accepted for a pack label. */
@@ -183,6 +194,7 @@ export function defaultConfig() {
         label: 'Wolfram',
         icon: 'wolfram',
         prefix: WOLFRAM_PREFIX,
+        skills: true,
         guidance: WOLFRAM_GUIDANCE,
       },
     ],
@@ -317,11 +329,19 @@ function normalizePack(raw, index, state) {
     state.errors.push({ path: `${base}.guidance`, message: `不能超过 ${MAX_GUIDANCE_LENGTH} 个字符` });
     return;
   }
+  // Legacy documents predate the pack-level `skills` flag. The shipped Wolfram
+  // pack keeps its catalog access by default; every other pack opts in by
+  // setting `skills: true` in the file.
+  const skills = raw.skills === undefined ? raw.id === WOLFRAM_PACK_ID : raw.skills;
+  if (typeof skills !== 'boolean') {
+    state.errors.push({ path: `${base}.skills`, message: '必须是布尔值' });
+    return;
+  }
   if (raw.hidden !== undefined && typeof raw.hidden !== 'boolean') {
     state.errors.push({ path: `${base}.hidden`, message: '必须是布尔值' });
     return;
   }
-  const pack = { id: raw.id, label, icon };
+  const pack = { id: raw.id, label, icon, skills };
   if (prefix !== undefined) pack.prefix = prefix;
   if (names !== undefined && names.length > 0) pack.tools = names;
   pack.guidance = guidance;
@@ -548,7 +568,10 @@ export function appendToolPack(config, input) {
   do {
     id = `pack-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
   } while (config.tools.some((pack) => pack.id === id));
-  const pack = { id, label, icon: 'default', tools: names, guidance };
+  // New packs declare no skill-catalog access; a pack that genuinely serves
+  // skills sets `skills: true` in the configuration file (the settings page
+  // gains a toggle in a later revision).
+  const pack = { id, label, icon: 'default', tools: names, skills: false, guidance };
   const normalized = normalizeConfig({ version: CONFIG_VERSION, tools: [...config.tools, pack] });
   if (!normalized.ok) return { ok: false, errors: normalized.errors };
   return { ok: true, config: normalized.config, pack };
@@ -558,7 +581,8 @@ export function appendToolPack(config, input) {
  * Apply a settings-page patch to one existing pack.
  *
  * Only the guidance and the hidden flag are editable from the page; the menu
- * name, tools, and icon stay as created (or as edited by hand in the file).
+ * name, tools, icon, and skills declaration stay as created (or as edited by
+ * hand in the file).
  *
  * @param {object} config - current normalized configuration.
  * @param {string} id - target pack id.

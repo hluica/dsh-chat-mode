@@ -59,6 +59,13 @@
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
               sampleOverCapGlobResults: false
+          # The skill registry (ctx.skills) stays in the host plane; the Web
+          # surface disables the host-plane `tool-skill`, so a preset mounts it
+          # to give its agent the skill catalog and the `skill` loader. The
+          # preset half keeps that tool hidden until a custom pack declaring
+          # `skills: true` is enabled.
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
           - id: tool-web

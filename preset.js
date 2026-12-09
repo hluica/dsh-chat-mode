@@ -19,6 +19,9 @@
  * - the preset-scoped `/chat-tools` command that toggles the packs;
  * - `tools.restrict()` masks that hide disabled packs from the model, plus a
  *   `tools/pre-execute` guard for batches resolved before a toggle;
+ * - the shared `skill` loader gate: the chat preset mounts `tool-skill`, and
+ *   the tool stays hidden until a custom pack that declares `skills: true` is
+ *   enabled. Disposing that restriction publishes the merged skill catalog;
  * - the `chat_tool_guidance` prompt variable consumed by the persona prefix.
  *
  * Custom packs are owned by `$DSH_HOME/dsh-chat-mode/tools.json`; the Host
@@ -32,6 +35,7 @@
  */
 
 import {
+  SKILL_TOOL_NAME,
   WOLFRAM_PACK_ID,
   getToolsConfig,
   invalidateConfigCache,
@@ -81,6 +85,17 @@ const BUILTIN_PACKS = [
 
 /** The two permission presets a chat session may use. */
 const ALLOWED_PERMISSIONS = new Set(['read-only', 'workspace-write']);
+
+/**
+ * Platform note appended to `chat_tool_guidance` whenever an enabled custom
+ * pack declares skill-catalog access. The catalog merges every globally
+ * available skill, so it also lists skills this mode does not enable or need.
+ */
+const SKILLS_GUIDANCE = [
+  '技能目录（skill catalog）：',
+  '- 当前会话已启用包含技能的工具包，模型可用 skill 工具按名称加载技能；目录列出的是全局所有可用技能，可能包含本模式未启用或当前任务不需要的技能。',
+  '- 只加载与当前任务和已启用工具真正匹配的技能；其余技能应当忽略，不要为了浏览目录而逐个加载。',
+].join('\n');
 
 /** Activation flags off, no custom pack selected, and no command pending. */
 const DEFAULT_STATE = Object.freeze({
@@ -174,6 +189,18 @@ function packEnabled(pack, state) {
   return pack.hidden !== true && state.custom?.[pack.id] === true;
 }
 
+/**
+ * Whether any enabled custom pack declares `skills: true`.
+ *
+ * The flag is pack-level and intentionally independent of a specific pack id:
+ * another future pack that serves skills enables the same loader and platform
+ * guidance. Availability does not participate, so a pack that was enabled
+ * before its MCP server went offline still exposes its skill instructions.
+ */
+function skillsEnabled(state, packs) {
+  return packs.some((pack) => pack.kind === 'custom' && pack.skills === true && packEnabled(pack, state));
+}
+
 /** The pack that owns one model-facing tool name, if any. */
 function packForTool(toolName, packs) {
   for (const pack of packs) {
@@ -189,16 +216,46 @@ function packForTool(toolName, packs) {
 
 /** Whether one tool call is currently gated by the chat-mode state. */
 function isGated(toolName, state, packs) {
+  if (toolName === SKILL_TOOL_NAME) return !skillsEnabled(state, packs);
   const pack = packForTool(toolName, packs);
   return pack !== undefined && !packEnabled(pack, state);
 }
 
 /** Model-facing denial text for a disabled gated tool. */
 function gateReason(toolName, packs) {
+  if (toolName === SKILL_TOOL_NAME) {
+    return 'The skill tool is disabled in chat mode. Ask the user to enable a tool pack that includes skills (for example “Wolfram”) in the Tools menu (“工具”) before loading skills.';
+  }
   const pack = packForTool(toolName, packs);
   if (pack === undefined) return `The tool "${toolName}" is disabled in chat mode.`;
   if (pack.kind === 'builtin') return pack.denyReason;
   return `The tools of “${pack.label}” are disabled or hidden in chat mode. Ask the user to enable or show “${pack.label}” in the Chat Tools settings or the Tools menu (“工具”) before using them.`;
+}
+
+/**
+ * Discover the model-facing `skill` tool name for one Agent.
+ *
+ * `skill` is a preset-layer tool, so `ctx.tools.definitions()` (global view)
+ * never reports it. The Agent view does, but our own `restrict()` hides it once
+ * the pack is disabled; cache the first successful discovery the same way the
+ * built-in packs do, so a later reapply does not drop the mask and reveal the
+ * tool. An empty discovery is not cached, so a late registration is retried.
+ *
+ * @param agent - the calling Agent.
+ * @param entry - the per-session restriction bookkeeping entry.
+ * @returns the discovered tool names (`[]` when the tool is unavailable).
+ */
+function skillToolNames(agent, entry) {
+  const cached = entry?.known?.[SKILL_TOOL_NAME];
+  if (cached !== undefined && cached.length > 0) return cached;
+  let found = [];
+  try {
+    if (agent.ctx.tools.get(SKILL_TOOL_NAME, agent) !== undefined) found = [SKILL_TOOL_NAME];
+  } catch {
+    found = [];
+  }
+  if (entry !== undefined && found.length > 0) entry.known[SKILL_TOOL_NAME] = found;
+  return found;
 }
 
 /** Whether two custom maps select the same packs. */
@@ -441,13 +498,18 @@ export async function apply(ctx) {
       return '';
     }
     const texts = [];
-    for (const pack of allPacks()) {
+    const packs = allPacks();
+    for (const pack of packs) {
       if (pack.kind !== 'custom') continue;
       if (typeof pack.guidance !== 'string' || pack.guidance === '') continue;
       if (!packEnabled(pack, state)) continue;
       if (!packAvailable(pack)) continue;
       texts.push(pack.guidance);
     }
+    // One platform-level note, independent of which pack declared skills: the
+    // merged catalog is global, so it also lists skills this mode does not
+    // enable or need (for example office-* in a preset without office tools).
+    if (skillsEnabled(state, packs)) texts.push(SKILLS_GUIDANCE);
     return texts.join('\n\n');
   });
 
@@ -489,11 +551,22 @@ export async function apply(ctx) {
     }
     entry.busy = true;
     try {
+      const packs = allPacks();
       const deny = [];
       const seen = new Set();
-      for (const pack of allPacks()) {
+      for (const pack of packs) {
         if (packEnabled(pack, state)) continue;
         for (const name of packToolNames(agent, entry, pack)) {
+          if (seen.has(name)) continue;
+          seen.add(name);
+          deny.push(name);
+        }
+      }
+      // The shared skill loader follows the pack-level `skills` declaration
+      // instead of any single pack: with no enabled skills-enabled pack the
+      // catalog and the `skill` tool stay hidden.
+      if (!skillsEnabled(state, packs)) {
+        for (const name of skillToolNames(agent, entry)) {
           if (seen.has(name)) continue;
           seen.add(name);
           deny.push(name);

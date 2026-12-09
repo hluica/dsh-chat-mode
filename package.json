@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-chat-mode",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
   "description": "Conversation-first Agent preset: reads files only on request, keeps one-shot shell commands, web search, and configurable tool packs opt-in, and locks permission to read-only or workspace-write.",
@@ -49,6 +49,6 @@
     "node": ">=20.0.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": "^0.2.2-rc.2"
+    "@deepseek-ai/dsh": "^0.2.2-rc.5"
   }
 }
