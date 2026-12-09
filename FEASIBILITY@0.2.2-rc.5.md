@@ -900,10 +900,15 @@ Chat 不挂载 `tool-jobs`，Agent 工具列表里没有 `job_output` / `job_lis
 - `scripts/host-contract.mjs`：新增 7 项断言通过；原有 API / 权限 / manifest 断言保持通过。
 - 插件版本 `1.6.0`；README 版本声明仍为当前 Harness `0.2.2-rc.5`。
 
-**运行时验证（待重启）**：本轮改动包含 preset 组合（新增 `tool-skill` 行）与 preset 半代码，刷新页面不足以生效。按 `AGENTS.md` 4.2，本轮完成后提示用户重启 DSH；重启后需在新 chat 会话确认：
+**运行时验证（2026-12-09，重启后）**：用户完成重启，并用真实 chat 会话 `session-52184a9c-d566-40cc-a220-183ccf42e794`（cwd `.../deepseek-harness/chat-mode`）验证。该会话在首轮前执行 `/chat-tools wolfram on`（`command/done` 文本为 `shell=off, web_search=off, wolfram=on`），随后一轮三步。实际观测：
 
-1. 默认（Wolfram 未勾选）模型工具列表没有 `skill`，会话中没有技能目录消息；
-2. 勾选 Wolfram 后下一次 step 出现 `skill` 工具与技能目录，`chat_tool_guidance` 含平台技能说明；
-3. 调用 `skill` 加载 `wolfram-language` 成功，正文来自插件内置 provider；
-4. 关闭 Wolfram 后 `skill` 再次隐藏，目录以空目录替换（旧名停用）；
-5. 手动把 `~/.dsh/dsh-chat-mode/tools.json` 的 Wolfram `guidance` 更新为 `skill` 用法后，旧路径不再出现。
+- 首轮 `request/header` 的工具列表含 `skill` 与全部 `mcp__WolframLanguage__*`，不含 `bash` / `web_search`（默认关闭的 gate 仍生效）。
+- `user/message` 中新增 `skill-catalog` 快照（source `kind: "skill-catalog"`），条目为 `office` / `office-docx` / `office-pptx` / `office-xlsx` / `wolfram-debugging` / `wolfram-language` / `wolfram-notebooks` / `wolfram-paclets`，与 host plane provider 的合并结果一致；未出现 dsh-doc（chat 未挂 skill-filesystem）。
+- `system/message` 含平台技能说明（“技能目录（skill catalog）：……”），位于用户自定义 Wolfram guidance 之后。
+- 用户已在设置页更新本机 `~/.dsh/dsh-chat-mode/tools.json`：Wolfram 包被规范化写入 `"skills": true`，guidance 改为“技能文档已添加到 Harness skill-catalog……”，不再含 `~/.dsh/skills` 路径。
+- 该轮两次 `mcp__WolframLanguage__WolframLanguageEvaluator` 调用正常返回，最终答案正确（π 小数点后 25 位整数的质因数分解）。
+- Host plane 的 `include:tool-skill` 仍为 `inactive`（Config inspect），说明模型侧的 `skill` 来自 preset 新挂载的 `tool-skill`，而不是 host plane 行。
+
+未直接观测的项：本次会话在首轮前已启用 Wolfram，因此“默认（未勾选）时没有 `skill` 与技能目录”未在该会话中出现；该路径由 `applyRestrictions` 的 deny 逻辑与第 18/19 组逻辑测试覆盖，且同一 restriction 对 `bash` / `web_search` 的默认隐藏在本会话请求头中可见。关闭 Wolfram 后的空目录替换、以及 `skill("wolfram-language")` 的正文加载也未在本轮出现；如需补齐，可在新 chat 会话中先不启用 Wolfram 发送一条消息，再启用后调用 `skill` 并执行 `/chat-tools wolfram off` 复查。
+
+结论：新增的 preset 组合、`skill` 门控（启用路径）、平台说明与旧 guidance 迁移均在真实会话中生效；未发现需要修复的问题。插件版本保持 `1.6.0`，本轮无代码变更，仅回填本记录。
