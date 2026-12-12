@@ -63,4 +63,9 @@
 - **验证**：`npm run build`（含 `verify`、逻辑/客户端冒烟与 Host 探针）全绿；
   重启 Host 后核对插件页不再报 `incompatible-version`，并在一次聊天会话里
   确认「工具」菜单显示 Wolfram、关闭自定义包后该包工具从请求工具列表消失。
-- **待重启**：运行时验证必须在 Host 重启后进行；本轮只完成构建与本地检查。
+- **运行期验证（已在本会话完成）**：重新启用后插件管理器返回
+  `application: applied`，Host 行 `include:dsh-chat-mode` 为
+  `fiberPhase: active`、`include:preset-chat` 同样 active；客户端
+  `conversation.input.left` 的 `chat-mode-controls` 与 `settings.section` 的
+  `chat-mode-tools` 均 active；`GET /dsh-chat-mode/api/candidates` 已挂载
+  （未授权请求返回 401 而非 404）。无需重启即可生效，建议下次冷启动后再复核一次。
