@@ -100,7 +100,10 @@ function admitOwner(ctx, req) {
 /** The current global model-facing tool names. */
 function globalToolNames(ctx) {
   try {
-    return ctx.tools.definitions().map((definition) => definition.name);
+    // DSH 0.3: the executor's `definitions()` is gone; `getAll()` lists the
+    // entries of the root registry the unscoped context selects (native root:
+    // every name the scope registers; PTC root: only `run_code`).
+    return ctx.tools.getAll().map((definition) => definition.name);
   } catch {
     return [];
   }
@@ -146,7 +149,7 @@ function customPackSummary(ctx, config) {
 function candidateTools(ctx, config) {
   let definitions = [];
   try {
-    definitions = ctx.tools.definitions();
+    definitions = ctx.tools.getAll();
   } catch {
     definitions = [];
   }

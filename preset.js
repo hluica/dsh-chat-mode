@@ -340,7 +340,10 @@ export async function apply(ctx) {
   /** The live model-facing tools from the global registry. */
   const globalToolNames = () => {
     try {
-      return ctx.tools.definitions().map((definition) => definition.name);
+      // DSH 0.3: `definitions()` was removed in favour of `getAll()`, which
+      // lists the selected root registry's entries (native root: the scope's
+      // registrations; PTC root: only `run_code`).
+      return ctx.tools.getAll().map((definition) => definition.name);
     } catch {
       return [];
     }

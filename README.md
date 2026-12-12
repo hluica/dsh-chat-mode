@@ -1,6 +1,6 @@
 # @local/dsh-chat-mode
 
-最后实质性修改于Harness版本：0.2.2-rc.5
+最后实质性修改于Harness版本：0.3.0-rc.1
 
 在 DSH 中新增一个以纯对话为主的 Agent 预设 **Chat**（preset id：`chat`）：默认只进行文字对话，文件读取需要用户明确要求；Shell 命令、联网搜索与 Wolfram MCP 工具默认隐藏，由用户在输入框左侧的“工具”菜单中显式启用；权限只允许“仅可查看”和“工作区内修改”，不允许选择“完全权限”。
 
@@ -315,9 +315,10 @@ plugin_manager install_bundle
 
 | 项目            | 值                                                                             |
 | --------------- | ------------------------------------------------------------------------------ |
-| 插件版本        | `1.7.0`                                                                                                          |
+| 插件版本        | `1.8.0`                                                                                                          |
 | 包名            | `@local/dsh-chat-mode`                                                                                           |
 | Loader entry id | `dsh-chat-mode`                                                                                                  |
+| 目标 DSH        | `engines.dsh: ^0.3.0-rc.1`（`peerDependencies["@deepseek-ai/dsh"]` 同步为同一范围）                              |
 | preset id       | `chat`                                                                                                           |
 | preset 显示名   | `Chat`                                                                                                           |
 | preset order    | `5`                                                                                                              |

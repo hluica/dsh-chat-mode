@@ -81,7 +81,7 @@ function harness(options = {}) {
   const available = new Set(availableTools)
   const tools = {
     get(name) { return available.has(name) ? { name } : undefined },
-    definitions() { return [...available].map(name => ({ name })) },
+    getAll() { return [...available].map(name => ({ name })) },
     restrict(filter) {
       restrictions.push({ kind: 'restrict', filter })
       // Real DSH emits an unfiltered `tools/change` on every restriction

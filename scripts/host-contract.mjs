@@ -96,7 +96,7 @@ export async function probeHost({ root, patchId, check }) {
         admit: () => ({ peer: { principal: { kind: 'owner' } } }),
       },
       tools: {
-        definitions: () => definitions,
+        getAll: () => definitions,
       },
       emit(name) {
         emitted.push(name);
