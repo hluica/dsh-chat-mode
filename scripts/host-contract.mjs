@@ -123,7 +123,7 @@ export async function probeHost({ root, patchId, check }) {
         return () => {};
       },
       inject(deps, callback) {
-        if (deps.join(',') !== 'webServer,connection,tools') throw new Error(`unexpected inject deps: ${deps}`);
+        if (deps.join(',') !== 'webServer,connection,connection.authentication,tools') throw new Error(`unexpected inject deps: ${deps}`);
         callback(apiCtx);
         return () => {};
       },
