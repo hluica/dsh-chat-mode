@@ -78,13 +78,22 @@ function sendJson(res, status, payload) {
 }
 
 /**
- * Admit only the owner principal for this route, matching the Web server's
- * authenticated-URL contract.
+ * Admit only the owner principal for this route.
+ *
+ * DSH 0.3 admits a Web route before calling its handler and passes the admitted
+ * Peer as the handler's last argument; that Peer is the authoritative answer.
+ * The `admit()` fallback covers carriers that supply no Peer, and it needs
+ * `connection.authentication` injected: the service reads that sub-service, so
+ * calling it from a scope without the injection throws.
  * @param ctx - Host context carrying `connection`.
  * @param req - Node request.
+ * @param peer - Peer admitted by the Web server, when the carrier supplies one.
  * @returns `{ ok: true }` or a rejection status.
  */
-function admitOwner(ctx, req) {
+function admitOwner(ctx, req, peer) {
+  if (peer !== undefined) {
+    return peer.principal?.kind === 'owner' ? { ok: true } : { ok: false, status: 403 };
+  }
   try {
     const admission = ctx.connection.admit(req);
     if (admission !== null && typeof admission === 'object' && 'rejection' in admission) {
@@ -235,8 +244,9 @@ async function readJsonBody(req) {
  * @param ctx - Host context with `connection`, `tools`, `logger`, and `emit`.
  * @param req - Node request.
  * @param res - Node response.
+ * @param peer - Peer admitted by the Web server.
  */
-async function serveApi(ctx, req, res) {
+async function serveApi(ctx, req, res, peer) {
   let pathname = '/';
   try {
     pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
@@ -249,7 +259,7 @@ async function serveApi(ctx, req, res) {
     return;
   }
   const route = pathname.slice(API_PREFIX.length) || '/';
-  const admission = admitOwner(ctx, req);
+  const admission = admitOwner(ctx, req, peer);
   if (!admission.ok) {
     sendJson(res, admission.status, { ok: false, error: 'unauthorized' });
     return;
@@ -375,11 +385,11 @@ export function apply(ctx) {
   // Optional web dependencies: keep the permission pin and prompt fallback
   // active in a composition without a Web server, and register the tools API
   // only where the browser can reach it.
-  ctx.inject(['webServer', 'connection', 'tools'], (apiCtx) => {
+  ctx.inject(['webServer', 'connection', 'connection.authentication', 'tools'], (apiCtx) => {
     apiCtx.effect(() => apiCtx.webServer.register({
       kind: 'prefix',
       path: API_PREFIX,
-      handler: (req, res) => serveApi(apiCtx, req, res).catch((error) => {
+      handler: (req, res, peer) => serveApi(apiCtx, req, res, peer).catch((error) => {
         try {
           sendJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
         } catch {

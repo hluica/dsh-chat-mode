@@ -315,7 +315,7 @@ plugin_manager install_bundle
 
 | 项目            | 值                                                                             |
 | --------------- | ------------------------------------------------------------------------------ |
-| 插件版本        | `1.8.0`                                                                                                          |
+| 插件版本        | `1.8.1`                                                                                                          |
 | 包名            | `@local/dsh-chat-mode`                                                                                           |
 | Loader entry id | `dsh-chat-mode`                                                                                                  |
 | 目标 DSH        | `engines.dsh: ^0.3.0-rc.1`（`peerDependencies["@deepseek-ai/dsh"]` 同步为同一范围）                              |
