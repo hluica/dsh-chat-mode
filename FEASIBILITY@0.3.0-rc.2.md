@@ -200,3 +200,25 @@
 - **测试桩**：`ctx.tools.setHosts` 原本不在逻辑测试 harness 中；加入带 scope 的桩（`scope !== undefined` 时走 host registry），并让 `include(rootsView)` 调用记录在 harness 中；host-contract 只测 Host 半无需 `setHosts`。
 - **冲突处理**：`setHosts` 每个 scope 只能一个 host registry。当前 desktop 未启用 `@deepseek-ai/dsh-tool-exec-host`；若以后启用 Execution Host，根级 host 会被更近的 chat 预设 host 遮住（chat 失去 exec-host 的 `resolveHost` 重写）；同一 preset 作用域若已有 host，会抛错并被 warn，只失去 Host 过滤、其余聊天功能不受影响。此边界已写入 README。
 - **验证结果**：`npm test`（`scripts/test.mjs` + `scripts/client-test.mjs`）通过；`npm run build` 通过全部 verify 检查（含 host-contract、清单契约与构建系统一致性）。未做运行期验证：DSH 当前加载的是修改前的模块，需要重启/重载 DSH 后在新的 chat 会话核对 `request/header.tools` 是否只剩合法 6 个工具（默认无包）、`ptc-mode` reminder 与 Timeline context 是否消失；该项按重启规范留给用户重启后确认。
+
+## 2026-12-14 运行期验证：重启后再查 chat 会话
+
+### 目的与范围
+
+- 用户已重启 DSH 并新建 chat 会话 `session-0f709dfb-0eef-406c-8e06-b58bb10109b9`。本轮只读取该会话的 `session.v4.jsonl.zstd` 核对工具与上下文结果，不改代码。
+
+### 可行性
+
+- 会话首行 `agentPreset: "chat"`；唯一一次 `request/header`（seq 12，UTC 15:02:29）的 `tools` 只有 6 个名字：`ask_user_question`、`glob`、`grep`、`read`、`read_image`、`web_fetch`。10 个固定过滤名字（`cua_run_code`、5 个 `timeline_*`、3 个 MCP 资源工具、`load_workspace_dependencies`）均不在其中。
+- 该会话的 `system/message` 中搜不到 `Timeline`、`Computer Use`、`cua`、`list_mcp`、`load_workspace_dependencies`、`MCP resource` 等文本（persona 的 `complete: true` 生效）。
+- user message 的 runtime context sections 只有 `working-directory:current`、`sandbox:policy`、`approval:policy`、`harness:source`、`app:web-surface`、`time-context`；无 `timeline:state` / `timeline:maintenance`。4 条 user message 的来源为 `user`、`runtime-context`、`skill-catalog`、`time-context`，没有 `ptc-mode` fresh-environment reminder，也没有 `timeline-priority` 消息；整个会话文件搜不到这些名字。
+- 反面对照：同一进程里当前会话（preset `cordis`，`session-c3fb9f54-…`）重启后的最新 `request/header` 仍有 49 个工具，含 `cua_run_code` 与 5 个 `timeline_*`、MCP 资源工具、`load_workspace_dependencies`。说明过滤只在 chat 预设的 scope 生效，standard/cordis 等其他预设未受影响。
+
+### 核心进路
+
+- 无需额外代码改动：运行期行为与 `setHosts` 过滤 + context/pre-step 收口的预期一致，本任务闭环。
+
+### 问题与解决办法
+
+- 仍存在的 `skill-catalog` reminder 属既有技能目录机制（skill 工具默认被 chat deny），与本轮 10 个 Host 工具及其上下文无关，未在本任务中处理。
+- `npm test` / `npm run build` 的结果已在上一节记录；本轮只做会话文件核对与文档回填。
