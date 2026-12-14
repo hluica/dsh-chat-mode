@@ -35,6 +35,7 @@
  */
 
 import {
+  ALWAYS_INJECTED_TOOL_NAMES,
   SKILL_TOOL_NAME,
   WOLFRAM_PACK_ID,
   getToolsConfig,
@@ -61,6 +62,46 @@ const CHAT_MODE_PROJECTION = 'chatMode';
 
 /** Prompt variable referenced by the chat persona prefix. */
 const CHAT_GUIDANCE_VARIABLE = 'chat_tool_guidance';
+
+/** Timeline prompt-context entries hidden from chat prompt assemblies. */
+const CHAT_HIDDEN_PROMPT_CONTEXTS = new Set(['timeline:state', 'timeline:maintenance']);
+
+/** Message source kind of Timeline's automatic priority notices. */
+const TIMELINE_PRIORITY_SOURCE = 'timeline-priority';
+
+/**
+ * The preset-scope host registry that keeps Host-injected, chat-irrelevant
+ * tools out of this preset's tool view.
+ *
+ * `ToolsService.selectRoot(scope)` selects the nearest host registry along
+ * the scope chain, so registering this object with `ctx.tools.setHosts()`
+ * from the preset plugin hides the names for every Agent composed under this
+ * chat preset generation (and for no other preset). The registry receives the
+ * live roots view through `include()`; it never reads `ctx.tools` itself.
+ */
+function createChatHostFilter() {
+  let view;
+  const filtered = new Set(ALWAYS_INJECTED_TOOL_NAMES);
+  return {
+    register() {
+      throw new Error('chat-mode: the chat host filter does not own tools');
+    },
+    include(rootsView) {
+      view = rootsView;
+      return () => {
+        if (view === rootsView) view = undefined;
+      };
+    },
+    get(name, scope) {
+      if (filtered.has(name)) return undefined;
+      return view?.get(name, scope);
+    },
+    getAll(scope) {
+      const definitions = view?.getAll(scope) ?? [];
+      return definitions.filter((definition) => !filtered.has(definition.name));
+    },
+  };
+}
 
 /**
  * The two built-in packs. They are fixed in code and never appear in the
@@ -336,6 +377,17 @@ export async function apply(ctx) {
       // Logging must never break a tool call or agent creation.
     }
   };
+
+  // Filter Host-injected tools that do not belong to chat for the whole preset
+  // scope. `setHosts()` is the public scope-selecting seam; the alternative
+  // would mutate ToolsService's private layers. Install it before any Agent
+  // can assemble its tool list. A conflicting host registry is left alone so
+  // the rest of chat mode still loads and the failure stays visible.
+  try {
+    ctx.tools.setHosts(createChatHostFilter());
+  } catch (error) {
+    warn(`chat-mode: failed to install the Host tool filter: ${error instanceof Error ? error.message : String(error)}`);
+  }
 
   /** The live model-facing tools from the global registry. */
   const globalToolNames = () => {
@@ -674,6 +726,18 @@ export async function apply(ctx) {
     if (agent !== undefined) clearSession(agent.session);
   });
 
+  // The complete persona section already drops every other prompt section
+  // (including Timeline's planning instructions and CUA guidance). Timeline's
+  // runtime contexts are not sections, so strip its two entries from this
+  // preset's assemblies when an old chat session still carries a task tree.
+  ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
+    const assembled = await next();
+    if (!Array.isArray(assembled?.contexts)) return assembled;
+    const contexts = assembled.contexts.filter((entry) => !CHAT_HIDDEN_PROMPT_CONTEXTS.has(entry?.name));
+    if (contexts.length === assembled.contexts.length) return assembled;
+    return { ...assembled, contexts };
+  });
+
   ctx.on('agent/pre-step', async ({ agent }, next) => {
     // Fallback for a composition where the creation event did not reach the
     // preset scope: apply restrictions and the permission lock before the step
@@ -693,7 +757,13 @@ export async function apply(ctx) {
         warn(`chat-mode: pre-step restriction failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    return next();
+    const decision = await next();
+    if (decision?.kind !== 'enter' || !Array.isArray(decision.messages)) return decision;
+    // Timeline's P0 notices are automatic user-message context; hide them for
+    // chat while leaving ordinary user and tool messages untouched.
+    const messages = decision.messages.filter((message) => message?.source?.kind !== TIMELINE_PRIORITY_SOURCE);
+    if (messages.length === decision.messages.length) return decision;
+    return { ...decision, messages };
   });
 
   // A tool registration can land after `agent/created` (or a preset reload can

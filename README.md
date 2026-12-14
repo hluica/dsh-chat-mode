@@ -1,6 +1,6 @@
 # @local/dsh-chat-mode
 
-最后实质性修改于Harness版本：0.3.0-rc.1
+最后实质性修改于Harness版本：0.3.0-rc.2
 
 在 DSH 中新增一个以纯对话为主的 Agent 预设 **Chat**（preset id：`chat`）：默认只进行文字对话，文件读取需要用户明确要求；Shell 命令、联网搜索与 Wolfram MCP 工具默认隐藏，由用户在输入框左侧的“工具”菜单中显式启用；权限只允许“仅可查看”和“工作区内修改”，不允许选择“完全权限”。
 
@@ -62,7 +62,7 @@ Settings 中新增 **Chat Mode工具配置** 页，固定排在“Agent 预设�
 
 配置文件为 `$DSH_HOME/dsh-chat-mode/tools.json`（默认 `~/.dsh/dsh-chat-mode/tools.json`），也可以直接编辑；文件非法时页面显示错误，插件回退到默认 Wolfram 包。菜单名称与工具列表在创建后不在页面内编辑，需要修改时直接编辑配置文件。
 
-可配置的候选中**永久排除** Host 始终注入的五个工具：`list_mcp_resource_templates`、`list_mcp_resources`、`load_workspace_dependencies`、`read_mcp_resource`、`working_directory`。它们由 Host 组合固定注入，插件无法门控；候选列表不显示它们，配置校验也会拒绝手工加入。
+可配置的候选中**永久排除** chat 预设固定过滤的 10 个 Host 注入工具：`cua_run_code`、`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`、`list_mcp_resource_templates`、`list_mcp_resources`、`load_workspace_dependencies`、`read_mcp_resource`。它们由 Host 插件按 profile 注入，但不属于对话模式的已有功能；preset 插件在 chat 预设作用域过滤它们，候选列表不显示、配置校验也会拒绝手工加入。（`working_directory` 在 DSH 0.3 已不是工具，不再列入。）
 
 ### 权限与写入
 
@@ -112,6 +112,8 @@ Wolfram 工具**不在 preset 内注册**：它们由 `@local/dsh-wolfram-mcp` �
 - `preset.js` 把工具分成两类：
   - **内置包**：shell 与 web_search，写死在 `BUILTIN_PACKS` 中，分别用 `bash`/`pwsh`、`web_search` 发现；
   - **自定义包**：从 `$DSH_HOME/dsh-chat-mode/tools.json` 读取，每个包用 `prefix`（Wolfram）或 `tools`（精确名称列表）声明它负责的工具，并带 `label`、`icon`、可选 `guidance` 与 `hidden`。
+- **Host 注入工具固定过滤**：`preset.js` 在 chat 预设作用域调用 `ctx.tools.setHosts(...)` 安装一个过滤用 host registry（`ToolsService.selectRoot(scope)` 会选择 scope 链上最近的 host registry），把 `ALWAYS_INJECTED_TOOL_NAMES` 里的 10 个名字从该预设的 `getAll`/`get` 视图中隐藏，因此模型可见 schema、step declarations 与 execute lookup 一致地看不到它们。该 registry 只被 chat 预设 generation 下的 Agent（含经 `composeFrom` 继承该预设的子 agent）选中，不影响 standard/ptc 等其他预设，也不改动 Host 提供商自身的注册。它借用的是公开的 `setHosts()` 执行主机 seam，见「适用范围与边界」中的冲突说明。
+- **提示与上下文的收口**：chat 的 persona 是 `complete: true`，额外 system prompt section（Timeline planning、CUA guidance、MCP resource servers 等）已被压掉；`preset.js` 另在 `system-prompt/assemble` 中移除 `timeline:state` / `timeline:maintenance` 两个 runtime context，并在 `agent/pre-step` 中过滤 `timeline-priority` 自动消息。`cua_run_code` 的 `ptc-mode` fresh-environment 提醒由 `entry.visible(agent)`（即 `ctx.tools.getAll(agent)`）判定，过滤后自动不再注入。
 - preset 插件在每个 Chat Agent 的 `agent.ctx.tools` 上注册 `restrict({ deny })`：未启用的包整包隐藏；自定义包被隐藏（`hidden: true`）时也同样整包 deny，即使会话此前已勾选。用户启用后 dispose 对应 restriction，下一次 step 的工具 schema 出现。
 - `agent/created` listener 使用 `prepend: true`，尽量早于普通 creation observer；内置包的 `known` 为空时不缓存，并在 `tools/change` 时对已知 Chat Agent 重新应用 restriction，避免“首轮包含、第二轮才移除”。
 - **动态工具包**：`tools/change` 是 unfiltered 的全局注册表通知，MCP 注册/移除工具、其他插件注册工具时都会触发；preset 插件据此重新发现自定义包的工具并更新 deny 列表。Client 半每 3 秒轮询 owner-only 的 `GET /dsh-chat-mode/api/state`，据此显示/隐藏自定义菜单项，无需刷新页面。
@@ -198,7 +200,8 @@ plugin_manager install_bundle
 - **CSS 隐藏 shipped 权限控件**：依赖 renderer 的 `data-slot` 锚点；如果未来版本重命名该锚点，控件会重新出现，但 Host 端仍然拒绝完全权限。
 - **preset 不是安全沙箱**：DSH 文档明确 presets 可以执行 Host 代码。这里的权限锁是功能/策略层，不是安全边界；真正的文件限制来自 sandbox policy 与 approval。
 - **支持在空白会话中切换到 Chat**：`agent-preset/selected` 事件会在下一轮前应用工具 restriction；`/permission` 与 restriction 随 preset 生命周期释放/重注册。已开始（有 turn）的会话仍受 DSH 的 blank-session 限制，不能切换。
-- **Host 级工具部分可配置**：例如 `team_task_*` 等 Host 工具在设置页候选列表中，可以加入自定义包并由 Chat 门控；但 Host 始终注入的 `list_mcp_resource_templates`、`list_mcp_resources`、`load_workspace_dependencies`、`read_mcp_resource`、`working_directory` 不在此列，插件无法门控它们。内置工具（read/read_image/glob/grep/web_fetch/ask_user_question、Shell 命令、web_search）同样不在此列。
+- **Host 级工具部分可配置**：例如 `team_task_*` 等 Host 工具在设置页候选列表中，可以加入自定义包并由 Chat 门控；但被 chat 预设固定过滤的 10 个 Host 注入工具（`cua_run_code`、`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`、`list_mcp_resource_templates`、`list_mcp_resources`、`load_workspace_dependencies`、`read_mcp_resource`）不在此列：它们由预设级 host registry 过滤，永不进入模型工具列表，也不能配置成自定义包。内置工具（read/read_image/glob/grep/web_fetch/ask_user_question、Shell 命令、web_search）同样不在此列。
+- **`setHosts()` 与 Execution Host 互斥**：`ctx.tools.setHosts()` 每个 scope 只能安装一个 host registry。当前 desktop profile 没有启用 `@deepseek-ai/dsh-tool-exec-host`，chat 预设作用域也没有其他 host；如果以后同时启用 Execution Host，它在根作用域安装的 host 会被更近的 chat 预设 host 遮住，chat 会话将失去 exec-host 的 `resolveHost` 重写（同一 preset 作用域另装 host 则直接抛错，本插件会 warn 并继续加载其余门控）。启用 Execution Host 前需要重新评估这一过滤。
 - **设置页不提供删除**：隐藏只会从“工具”菜单移除菜单项并暂停其工具与提示词，配置仍保留；需要彻底移除时直接编辑配置文件。菜单名称、工具列表和图标在创建后不在页面内编辑；`skills` 开关、guidance 与隐藏状态可以修改。
 - **新包默认关闭**：保存后包立即进入 deny 列表并出现在菜单中，需要用户在“工具”菜单启用；这与现有 Wolfram 行为一致。
 - **图标只支持 `wolfram` / `default`**：配置文件的 `icon` 值只映射到插件内的两个渲染器；未知值回退默认图标，不执行配置中的任意代码。
@@ -346,7 +349,7 @@ plugin_manager install_bundle
 | 工具菜单项      | `shell`（Shell 命令）、`search`（联网搜索）、自定义包（默认 `wolfram`，按可用性显示、可隐藏），多选               |
 | 技能工具        | `skill`（预设挂载；默认 deny，任一已启用且 `skills: true` 的包解除；模型工具列表与配置候选均不包含它）           |
 | 设置页技能开关  | 每个包一个“本工具包存在相关技能”复选框（读/写 `skills`），新增表单同样提供；提交后即时生效                        |
-| 始终注入工具    | `list_mcp_resource_templates`、`list_mcp_resources`、`load_workspace_dependencies`、`read_mcp_resource`、`working_directory`（不入候选、配置校验拒绝） |
+| 固定过滤工具    | `cua_run_code`、`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`、`list_mcp_resource_templates`、`list_mcp_resources`、`load_workspace_dependencies`、`read_mcp_resource`（预设作用域 host registry 过滤；不入候选、配置校验拒绝） |
 | Wolfram 工具前缀 | `mcp__WolframLanguage__`                                                                                        |
 | prompt 变量     | `chat_tool_guidance`（preset scope 覆盖 global fallback）                                                        |
 | 客户端 slot     | `conversation.input.left` / `chat-mode-controls`；`settings.section` / `chat-mode-tools`；`settings.section.icon` / `chat-mode-tools` |

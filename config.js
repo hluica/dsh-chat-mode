@@ -90,16 +90,25 @@ export const BUILTIN_TOOL_NAMES = Object.freeze([
 ]);
 
 /**
- * Host-provided tools that the chat composition always injects. They cannot be
- * gated or configured by a pack, so they are permanently excluded from the
- * settings page's candidate list and rejected by configuration validation.
+ * Host-provided tools that the chat preset always filters out of its
+ * model-facing tool list (`preset.js` installs the preset-scope host filter).
+ * They cannot be gated or configured by a pack, so they are permanently
+ * excluded from the settings page's candidate list and rejected by
+ * configuration validation. CUA's per-Agent program entry and Timeline's
+ * global tools are included because they are injected whenever those Host
+ * plugins are enabled, independently of chat's own composition.
  */
 export const ALWAYS_INJECTED_TOOL_NAMES = Object.freeze([
+  'cua_run_code',
+  'timeline_tree',
+  'timeline_tasks',
+  'timeline_pull',
+  'timeline_read',
+  'timeline_reply',
   'list_mcp_resource_templates',
   'list_mcp_resources',
   'load_workspace_dependencies',
   'read_mcp_resource',
-  'working_directory',
 ]);
 
 const BUILTIN_TOOL_SET = new Set(BUILTIN_TOOL_NAMES);

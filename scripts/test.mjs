@@ -58,12 +58,14 @@ function harness(options = {}) {
   const permissionSets = []
   const variables = new Map()
   const restrictions = []
+  const hostFilters = []
   const handlers = new Map()
   const handlerOptions = new Map()
   let current = initialCurrent
   let projected = { shell: false, webSearch: false, custom: {}, pending: {} }
   let projectionDefinition
   let commandCounter = 0
+  let hostFilter
 
   const session = {
     id: 's1',
@@ -79,9 +81,32 @@ function harness(options = {}) {
   }
 
   const available = new Set(availableTools)
-  const tools = {
+  const rawTools = {
     get(name) { return available.has(name) ? { name } : undefined },
     getAll() { return [...available].map(name => ({ name })) },
+  }
+  const tools = {
+    get(name, scope) {
+      if (scope !== undefined && hostFilter !== undefined) return hostFilter.get(name, scope)
+      return rawTools.get(name)
+    },
+    getAll(scope) {
+      if (scope !== undefined && hostFilter !== undefined) return hostFilter.getAll(scope)
+      return rawTools.getAll()
+    },
+    setHosts(registry) {
+      assert.equal(hostFilter, undefined, 'one host filter per scope')
+      hostFilter = registry
+      hostFilters.push(registry)
+      const undo = registry.include({
+        get: (name) => rawTools.get(name),
+        getAll: () => rawTools.getAll(),
+      })
+      return () => {
+        if (hostFilter === registry) hostFilter = undefined
+        undo?.()
+      }
+    },
     restrict(filter) {
       restrictions.push({ kind: 'restrict', filter })
       // Real DSH emits an unfiltered `tools/change` on every restriction
@@ -194,6 +219,7 @@ function harness(options = {}) {
     agentCommands,
     permissionSets,
     restrictions,
+    hostFilters,
     handlers,
     handlerOptions,
     variables,
@@ -795,6 +821,90 @@ const TEST_TOOL = 'team_task_create'
   assert.equal(bad.ok, false)
   assert.match(configModule.errorText(bad.errors), /skills/u)
   resetConfig()
+}
+
+// 22. The preset-scope host filter removes every Host-injected tool that chat
+// does not use, from both `get()` and `getAll()` view of a scoped request. The
+// unscoped discovery view (used to find configurable pack tools) stays intact.
+{
+  resetConfig()
+  const blocked = [...configModule.ALWAYS_INJECTED_TOOL_NAMES]
+  for (const name of [
+    'cua_run_code',
+    'timeline_tree',
+    'timeline_tasks',
+    'timeline_pull',
+    'timeline_read',
+    'timeline_reply',
+    'list_mcp_resource_templates',
+    'list_mcp_resources',
+    'load_workspace_dependencies',
+    'read_mcp_resource',
+  ]) {
+    assert.ok(blocked.includes(name), `${name} must be in the fixed host filter list`)
+  }
+  assert.ok(!blocked.includes('working_directory'), 'working_directory is not a 0.3.0 tool')
+  const allowed = ['bash', 'web_search', 'read', 'team_task_create', WOLFRAM_EVALUATOR]
+  const h = await boot({ tools: [...allowed, ...blocked] })
+  assert.equal(h.hostFilters.length, 1, 'preset apply installs one host filter')
+  const registry = h.hostFilters[0]
+  const scopedNames = registry.getAll('agent-scope').map(tool => tool.name)
+  for (const name of blocked) assert.ok(!scopedNames.includes(name), `${name} must be filtered from getAll`)
+  for (const name of allowed) assert.ok(scopedNames.includes(name), `${name} must stay visible`)
+  for (const name of blocked) assert.equal(registry.get(name, 'agent-scope'), undefined, `${name} must be filtered from get`)
+  assert.ok(registry.get('read', 'agent-scope'), 'ordinary tools stay visible through the filter')
+  assert.equal(h.agent.ctx.tools.get('cua_run_code', h.agent), undefined)
+  for (const name of blocked) assert.ok(!h.agent.ctx.tools.getAll(h.agent).some(tool => tool.name === name))
+  assert.ok(h.ctx.tools.getAll().some(tool => tool.name === 'cua_run_code'), 'unscoped discovery remains unfiltered')
+
+  // The host filter does not replace the pack restrict(): those remain unaffected.
+  h.handlers.get('agent/created')({ agent: h.agent, source: 'startup' })
+  assert.ok(h.restrictions.length > 0)
+  for (const name of blocked) assert.ok(!h.restrictions[0].filter.deny.includes(name))
+  resetConfig()
+}
+
+// 23. Timeline's runtime-context entries never reach a chat prompt assembly,
+// while unrelated contexts (for example the working directory) stay present.
+{
+  const h = await boot()
+  const assemble = h.handlers.get('system-prompt/assemble')
+  assert.equal(typeof assemble, 'function', 'preset registers a prompt-assembly filter')
+  const presentation = {
+    sections: [{ name: 'persona', order: 0, text: 'persona' }],
+    contexts: [
+      { name: 'timeline:state', text: 'tree state' },
+      { name: 'timeline:maintenance', text: 'checkpoint' },
+      { name: 'working-directory:current', text: 'cwd' },
+    ],
+    variables: {},
+  }
+  const filtered = await assemble({ sections: [], contexts: [], variables: {} }, { agent: h.agent }, async () => presentation)
+  assert.deepEqual(filtered.contexts.map(context => context.name), ['working-directory:current'])
+  assert.deepEqual(filtered.sections.map(section => section.name), ['persona'])
+  const unchanged = await assemble({ sections: [], contexts: [], variables: {} }, { agent: h.agent }, async () => ({
+    sections: [],
+    contexts: [{ name: 'working-directory:current', text: 'cwd' }],
+    variables: {},
+  }))
+  assert.deepEqual(unchanged.contexts.map(context => context.name), ['working-directory:current'])
+}
+
+// 24. Timeline's automatic priority notice is removed from the pre-step
+// decision for chat, while user messages and ordinary messages pass through.
+{
+  const h = await boot()
+  const preStep = h.handlers.get('agent/pre-step')
+  assert.equal(typeof preStep, 'function')
+  const notice = { id: 'notice', source: { kind: 'timeline-priority' }, content: [] }
+  const user = { id: 'user', source: { kind: 'user' }, content: [] }
+  const decision = await preStep({ agent: h.agent }, async () => ({ kind: 'enter', messages: [notice, user] }))
+  assert.equal(decision.kind, 'enter')
+  assert.deepEqual(decision.messages.map(message => message.id), ['user'])
+  const untouched = await preStep({ agent: h.agent }, async () => ({ kind: 'enter', messages: [user] }))
+  assert.deepEqual(untouched.messages.map(message => message.id), ['user'])
+  const rejected = await preStep({ agent: h.agent }, async () => ({ kind: 'reject' }))
+  assert.equal(rejected.kind, 'reject')
 }
 
 console.log('chat-mode preset: all logic checks passed')

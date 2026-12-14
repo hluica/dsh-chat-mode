@@ -78,11 +78,16 @@ export async function probeHost({ root, patchId, check }) {
     const definitions = [
       { name: 'bash' },
       { name: 'mcp__WolframLanguage__WolframLanguageEvaluator', description: 'Evaluate Wolfram Language.' },
+      { name: 'cua_run_code', description: 'Run a computer-use program.' },
+      { name: 'timeline_tree', description: 'Start or select a timeline tree.' },
+      { name: 'timeline_tasks', description: 'Patch timeline tasks.' },
+      { name: 'timeline_pull', description: 'Pull unfinished timeline work.' },
+      { name: 'timeline_read', description: 'Read a timeline plan.' },
+      { name: 'timeline_reply', description: 'Reply to a timeline discussion.' },
       { name: 'list_mcp_resource_templates', description: 'List MCP resource URI templates.' },
       { name: 'list_mcp_resources', description: 'List MCP resources.' },
       { name: 'load_workspace_dependencies', description: 'Load workspace dependencies.' },
       { name: 'read_mcp_resource', description: 'Read an MCP resource.' },
-      { name: 'working_directory', description: 'Show or change the working directory.' },
       { name: 'team_task_create', description: 'Create a shared team task.' },
     ];
     const apiCtx = {
@@ -222,13 +227,7 @@ export async function probeHost({ root, patchId, check }) {
     check('candidates name the configured pack', candidatePayload.result.tools
       .find(tool => tool.name.startsWith('mcp__WolframLanguage__'))?.configuredBy === 'Wolfram', candidates.body);
     check('candidates include configurable host-level tools', candidateNames.includes('team_task_create'), candidates.body);
-    const alwaysInjected = [
-      'list_mcp_resource_templates',
-      'list_mcp_resources',
-      'load_workspace_dependencies',
-      'read_mcp_resource',
-      'working_directory',
-    ];
+    const alwaysInjected = [...config.ALWAYS_INJECTED_TOOL_NAMES];
     check('candidates exclude always-injected host tools', alwaysInjected.every(name => !candidateNames.includes(name)), candidates.body);
     check('candidates mark configured tools', candidatePayload.result.tools
       .find(tool => tool.name === 'team_task_create')?.configured === false, candidates.body);
