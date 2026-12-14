@@ -856,6 +856,10 @@ const TEST_TOOL = 'team_task_create'
   assert.equal(h.agent.ctx.tools.get('cua_run_code', h.agent), undefined)
   for (const name of blocked) assert.ok(!h.agent.ctx.tools.getAll(h.agent).some(tool => tool.name === name))
   assert.ok(h.ctx.tools.getAll().some(tool => tool.name === 'cua_run_code'), 'unscoped discovery remains unfiltered')
+  assert.ok(h.agent.ctx.tools.getAll(h.agent).some(tool => tool.name === WOLFRAM_EVALUATOR),
+    'Wolfram MCP tools stay visible to chat scopes after the MCP resource tools are filtered')
+  assert.ok(h.ctx.tools.getAll().some(tool => tool.name === WOLFRAM_EVALUATOR),
+    'Wolfram availability discovery stays intact in the unscoped view')
 
   // The host filter does not replace the pack restrict(): those remain unaffected.
   h.handlers.get('agent/created')({ agent: h.agent, source: 'startup' })

@@ -222,3 +222,37 @@
 
 - 仍存在的 `skill-catalog` reminder 属既有技能目录机制（skill 工具默认被 chat deny），与本轮 10 个 Host 工具及其上下文无关，未在本任务中处理。
 - `npm test` / `npm run build` 的结果已在上一节记录；本轮只做会话文件核对与文档回填。
+
+# 设置页说明修正与 Wolfram MCP 独立性验证
+
+## 2026-12-15 修正设置页文案并验证 MCP 资源工具与 Wolfram 工具互不影响
+
+### 目的与范围
+
+- **已知问题**：设置页 Chat Mode 工具配置的 `settings.builtinNote` 仍写着「Host 始终注入的 MCP 资源、工作区依赖与工作目录工具也不在候选中」，与当前「这些 Host 注入工具已被固定过滤、始终不可用」的行为不符。
+- **潜在问题**：验证固定过滤三个 MCP resource 工具是否影响 Wolfram 包通过 MCP 提供的 `mcp__WolframLanguage__*` 工具的发现、可见与提供能力；据此决定是否放行部分工具（不做动态放行设计）。
+- **边界**：只改设置页文案与测试，不改过滤名单（除非验证表明有依赖）；不改 profile。
+
+### 可行性
+
+- **设置页文案位置**：`client.js` 的 zh 与 en 字典各有一处 `settings.builtinNote`；`locale/*.json` 没有该 key。中文改为：
+  - `内置工具（read、read_image、glob、grep、web_fetch、ask_user_question、Shell 命令、联网搜索）由代码固定，不在此页管理；部分 Host 注入工具已被静默过滤，将始终不可用。`
+  - 英文同步为 `... Some Host-injected tools have been silently filtered out and will always be unavailable.`
+  - `scripts/client-test.mjs` 新增 zh/en 文案断言。
+- **Wolfram 依赖验证（结论：无依赖，无需放行）**：
+  - 源码：`@deepseek-ai/dsh-mcp-client/src/index.ts` 的 `startConnection()` 在主路径中直接调用 `syncTools()`，`status.register()` → `ctx.tools.register(definition)` 注册 MCP 工具，完全不读取 `mcpResources`；`registerServerContext()` 中的 `ctx.inject(['mcpResources'], ...)` 只是把 `connection.resources` 注册为资源提供方，并另注册 server instructions section。全 DSH `src` 搜索三个资源工具名只命中 `@deepseek-ai/dsh-mcp-resources` 自身的定义；`dsh-wolfram-mcp` 也没有引用这三个名字或 `mcpResources`，它只通过 `mcpManager.register()` 注册 MCP server。
+  - 过滤名单不含 `mcp__WolframLanguage__*`；`preset.js` 的 `globalToolNames()` 调用无 scope 的 `ctx.tools.getAll()`（unscoped 根视图），不经过 preset 作用域 host registry，所以设置页/工具菜单中的 Wolfram 可用性判定不受过滤影响。
+  - 单测（`scripts/test.mjs` 新增断言）：host filter 生效后，`h.agent.ctx.tools.getAll(h.agent)` 仍包含 `mcp__WolframLanguage__WolframLanguageEvaluator`；unscoped 发现视图也仍然包含它。
+  - 用真实 `@deepseek-ai/dsh-tools` 0.3.0-rc.2 的 `ToolsService` + `NativeToolRegistry` 做的 `/tmp` 隔离探针：在 preset 作用域 `setHosts` 过滤全部 10 个名字，并注册一个全局 `mcp__WolframLanguage__WolframLanguageEvaluator`；`getAll(agent)` 返回 `mcp__WolframLanguage__WolframLanguageEvaluator, keep_me`，`get(wolframName, agent)` 正常返回，`get('list_mcp_resources', agent)` 为 undefined；unscoped `getAll()` 仍同时包含 Wolfram 工具与 `list_mcp_resources`。说明资源工具可见性与 Wolfram MCP 工具是两条独立的工具注册/发现路径。
+- **决定**：不恢复/放行三个 MCP resource 工具中的任何一个；`mcp__WolframLanguage__*` 不受影响，无需额外放行。
+
+### 核心进路
+
+- 仅修改 `client.js` 的 zh/en `settings.builtinNote` 文案与 `scripts/client-test.mjs` 断言；过滤名单、preset 过滤逻辑不变。
+- 版本 `1.10.0` → `1.10.1`（UI 文案修正）；README 的 Harness 版本声明仍为 `0.3.0-rc.2`（沿用同一目标版本）。
+
+### 问题与解决办法
+
+- 「`working_directory` 工具」已不是 0.3 的工具，新文案不再列举具体名字，避免继续漂移。
+- 验证方式为源码 + 单测 + 真实包隔离探针，没有新建带 Wolfram 的 chat 会话做端到端调用；从注册路径看过滤只影响 `ToolsService` 的 scoped 视图，不会改动 mcp-client 连接、`ctx.tools.register` 注册或 Wolfram 可用性判定。
+- 验证：`npm test` 通过；`npm run build` 全部 verify 检查通过。客户端文案修改需刷新页面（或重启后加载新客户端模块）才可见。
