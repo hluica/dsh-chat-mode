@@ -110,3 +110,135 @@
   服务器已经给出权威 Peer。回落仅用于没有 Web Peer 的载体。
 - **验证**：`npm run verify` 全绿（含 Host 探针的 owner-only 用例）；插件 Host 行
   `fiberPhase: active`；浏览器轮询/页面读取恢复 200。
+
+# 输入框空态提示（Chat 会话）
+
+## 2026-12-14 在 Chat 会话的空输入框中显示模式提示
+
+### 目的与范围
+
+- **问题**：0.3.0-rc.1 的更新日志提到「扩展输入框接口，插件可为不同会话的
+  空白输入框提供行内提示，不改动用户草稿」。本插件目前只在
+  `conversation.input.left` 提供权限/工具下拉框；Chat 会话的空输入框仍显示
+  shipped 文案，用户无法从输入框本身看出当前处于对话模式及其行为边界。
+- **目标**：会话 `agentPreset === 'chat'`、草稿为空、输入框可编辑且未进入
+  steer-queue 时，用一条简短提示替换 shipped 占位文案：说明当前为对话模式，
+  并简略提示「文件按需读取」「工具按需开启」「`/` 命令与 `@` 文件可用」。
+- **边界**：只改 Client 半（`client.js` 的 slot 注册与文案、`chatMode` locale
+  字典）与客户端冒烟测试；Host 半、preset 组合、投影与权限行为不变。已有
+  草稿、命令 claim、附件、`canSteerQueue`、尚未绑定会话的 hero 冷启动继续
+  使用 shipped 文案。插件版本按 minor 提升（新增对外可见行为）。
+
+### 可行性
+
+- 0.3.0-rc.1 的 `dsh-client-ui-conversation/src/client/contract/slots.ts` 声明
+  `'conversation.input.placeholder': { kind: 'chain', scope: 'session',
+  inline: true, owner: InputPlaceholderOwnerProps }`，owner 仅含 `sessionId`；
+  契约注释为「按 Session id 选择，在内置空编辑器中显示非交互行内提示；所有
+  selector 都放弃时显示内置提示」。该 slot 的 shipped 占用者为空
+  （`dsh-cordis-client-runner/src/client/slot-catalog.ts` 的 `occupants: []`）。
+- `InputBar.tsx`：`placeholderSessionId={editable && !canSteerQueue ? sessionId
+  : undefined}`、`showPlaceholder={draft === '' && attachments.length === 0 &&
+  !claimActive}`；`DraftEditor.tsx` 用
+  `renderSlotChain('conversation.input.placeholder', { sessionId },
+  { fallback: placeholderText })` 渲染，并把 `aria-labelledby` 指向该容器，
+  因此插件文案同时成为输入框的可访问名称。
+- `dsh-client-ui-renderer/src/client/scoped-slots.tsx`：链式入口按 `priority`
+  升序执行 `select(owner)`，首个非 `null` 结果胜出并作为组件 `matched` prop；
+  全部放弃时渲染 owner 的 fallback；selector 抛错按放弃处理。
+  `dsh-client-ui-slots` 的 `ChainSelect` 要求 selector 是只依赖 owner props 的
+  纯函数，chain 注册必须提供 `select`；`ctx.slots.inject(key, callback)` 支持
+  「声明存在时注册、声明撤销时回收」，可为每个 Chat 会话单独注册条目。
+- 会话预设可从 `ctx.sessions.list`（`ObservableSnapshot<SessionListState>`，
+  `ISessions.list`）同步读取：
+  `byId[sessionId].projectionValues.agentPreset`。该 key 由
+  `dsh-agent-preset-registry/src/types.ts` 合并进 `SessionProjectionMap`
+  （`agentPreset: string | null`），未加 summary 排除标记，属 summary 值；
+  插件现有 `ChatModeControls` 正是用同一数据（`useSessions`）判断 `isChat`，
+  两处判定天然一致。
+- 插件已在 `package.json` 的 `dsh.client.inject` 声明
+  `@deepseek-ai/dsh-client-ui-conversation`，slot 声明可用；客户端已注入
+  `sessions` 服务（`ctx.sessions.binding`），新增的 `ctx.sessions.list`
+  读法与 `list.subscribe` 在同一服务面上（`dsh-client-ui-agent-preset` 等
+  shipped 包即如此使用）。
+
+### 核心进路
+
+- 选定方案：**按会话注册 chain 入口**，selector 只比较 `owner.sessionId` 与
+  闭包中的固定会话 id（满足纯函数约束）。`apply()` 订阅
+  `ctx.sessions.list`，把 `byId[*].projectionValues.agentPreset === 'chat'`
+  的会话集合与当前注册表对账：新出现的 Chat 会话调用
+  `ctx.slots.inject('conversation.input.placeholder', () => ctx.slots.register({
+  name: 'conversation.input.placeholder', select: owner => owner.sessionId === id
+  ? id : null, locale: NS }, ChatPlaceholder))`；会话切走 Chat 或从列表消失时
+  释放对应 inject。
+- 为什么用「注册/释放」而不是在 selector 里读会话快照：一方面 `ChainSelect`
+  明确要求纯函数；另一方面注册/释放会推进该 slot 的 ledger version，
+  `SlotOutlet` 通过 `useSyncExternalStore(host.subscribe(slotKey), getVersion)`
+  重渲染并重跑 selector，因此空白会话在 hero 中切换预设后提示会立即更新，
+  不依赖 InputBar 自身是否因 `agentPreset` 变化而重渲染。
+- 组件 `ChatPlaceholder({ t })` 只渲染一个内联 `span`
+  （`className: 'dsh-chat-placeholder'`），文案取自 `chatMode` 命名空间的
+  `placeholder.chat`；不读取草稿、不写会话、不改 `data-placeholder` 或
+  InputBar 的 `placeholderText`，仍由 shipped 逻辑决定何时显示占位。
+- 文案（用户确认；docked 单行省略，hero 两行）：zh
+  `开始或继续对话。工作区默认只读、工具默认全部禁用，需手动开启。`；en
+  `Start or continue the conversation. The workspace is read-only by default,
+  and all tools are off until you enable them.`
+- 备选对比：
+  1. 单个全局 chain 入口，selector 读 `ctx.sessions.list` 快照：实现更短，但
+     selector 变成外部可变读，违反 `ChainSelect` 的纯函数约束，且预设切换时
+     仍需额外触发重渲染，收益不足。
+  2. 入口恒胜，组件内用 `useSessions` 判断是否 Chat：链式 fallback 只在全部
+     selector 放弃时渲染，组件拿不到 owner 的内置文案（hero、规划、阻塞理由
+     等），非 Chat 状态会变成空白或错误文案，不可取。
+  3. 另开 `conversation.input.overlay` / `input.dock` 展示模式徽标：不改输入框
+     提示本身，不符合本次需求。
+- **实际实施（2026-12-14）**：与选定方案一致。`client.js` 新增常量
+  `CHAT_PRESET`、`ChatPlaceholder` 组件与 `syncHints()`：订阅
+  `ctx.sessions.list`，按 `byId[*].projectionValues.agentPreset === 'chat'`
+  建集合，用 `Map<sessionId, disposer>` 对账；对每个 Chat 会话
+  `ctx.slots.inject('conversation.input.placeholder', ...)` 注册
+  `select: owner => owner.sessionId === sessionId ? sessionId : null`。
+  `ctx.effect` 的清理函数负责退订并在插件卸载时释放全部条目。文案按用户确认
+  替换（见上），`chatMode` 字典新增 `placeholder.chat`；插件版本提升为
+  `1.9.0`，README 增加「输入框空态提示」一节与客户端控件条目。
+
+### 问题与解决办法
+
+- **预判风险：切换预设后提示不刷新**。链式 selector 仅在 outlet 渲染时执行，
+  而 InputBar 不订阅 `agentPreset`，只改预设不保证它重渲染。修法即核心进路中
+  的「按会话增删注册」：注册/释放推进 slot version，outlet 重渲染并重跑
+  selector。实施后需在 GUI 实测「空白会话选 Chat」「从 Chat 切走」两个方向。
+- **预判风险：覆盖 shipped 的特殊占位**。`placeholder.workspace`（不可交互的
+  工作区选择）与 `composerBlock.reason`（阻塞提示）也会走同一 fallback；
+  `placeholderSessionId` 在不可编辑与 steer-queue 时已是 `undefined`，而
+  `composerBlock` 在 0.3.0-rc.1 仅由 liveshare viewer 设置（viewer 会话不是
+  chat 预设）。残留的边界是「hero + 空白会话 + workspace 已从侧栏删除」的
+  inert 状态：此时 `sessionId` 仍可能被传入。拟定在阶段二实测该状态，若复现
+  则记录为已知边界（工作区 chip 仍可操作），不为它引入读取 workspaces 的额外
+  依赖。
+- **预判风险：注册数量随会话增长**。只对 `byId` 中 `agentPreset === 'chat'`
+  的会话注册；每条 selector 只做一次字符串比较，数十条规模可忽略。
+- **预判风险：文案被单行省略**。`.placeholder` 在 docked 形态是
+  `white-space: nowrap; text-overflow: ellipsis`，hero 允许两行；文案控制在
+  30 个中文字符内，并在 GUI 分别核对 docked 与 hero 的截断情况。
+- **预判风险：可访问性**。`aria-labelledby` 已指向占位容器，链式文案会随内容
+  更新为可访问名称，无需改 `aria-label`；hero 与 docked 的差异只在 CSS
+  换行与行数，不影响可访问名称。
+- **验证计划**：`npm run build`（含 `verify`、逻辑/客户端冒烟与 Host 探针）；
+  扩展 `scripts/client-test.mjs`，覆盖「Chat 会话注册 / 非 Chat 不注册 / 预设
+  切走释放 / selector 匹配与放弃 / 组件文案」；刷新 GUI 后核对 Chat 会话空
+  输入框、输入文字、清空、非 Chat 会话、空白会话切换预设五种状态，并确认
+  控制台没有 chain selector 报错。
+- **实施结果**：`npm run build` 全绿（`verify` 会执行 `npm test`，即
+  `scripts/test.mjs` 与扩展后的 `scripts/client-test.mjs`）。客户端冒烟新增
+  用例覆盖：仅 Chat 会话注册条目；`select` 只匹配自己的 `sessionId`、对其它
+  会话返回 `null`；组件渲染内联 `span` 与 `placeholder.chat` 文案；切走 Chat
+  时条目被释放、切到 Chat 时新增；中英字典文案逐字核对。测试替身同步扩展
+  （`registered` 注册表、`listState`/`setPreset`、`inject` 的 disposer 链）。
+- **运行期验证**：本次只改客户端 bundle，Host 半未动，不需要重启 Host；GUI
+  页面需刷新以重新加载 `client.js`（本安装未运行 `dev:web` 监视器，不能假定
+  自动热更新）。刷新后待核对：Chat 会话空输入框显示新文案、开始输入后隐藏、
+  清空后恢复、非 Chat 会话保持原提示、空白会话在 hero 中切换预设时提示及时
+  出现/消失，以及控制台无 chain selector 报错。

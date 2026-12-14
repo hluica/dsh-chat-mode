@@ -40,6 +40,16 @@ Chat 会话的输入框左侧会出现两个紧凑下拉框：
 
 两个下拉框的外观使用宿主主题 token：带权限/Shell/联网/自定义工具图标、胶囊式触发器、hover / focus-visible / active / disabled 状态，以及展开时旋转的 chevron；亮/暗主题自动适配。工具菜单与权限菜单都复用 shipped `Menu` 的 portal、键盘与焦点行为。
 
+### 输入框空态提示
+
+Chat 会话的输入框为空时（没有草稿、附件或命令 claim），占位提示显示：
+
+> 开始或继续对话。工作区默认只读、工具默认全部禁用，需手动开启。
+
+- 提示由 0.3 的 `conversation.input.placeholder` 链式槽按会话提供，**只替换占位文本，不改写已输入的草稿**；开始输入后立即隐藏，清空后恢复。
+- 非 Chat 会话、steer 队列、附件、命令 claim、不可编辑以及尚未绑定会话的 hero 冷启动，保持 DSH 原有提示。
+- 空白会话在预设选择器中切换为 Chat（或切走）后，提示随之出现或消失；提示同时作为输入框的可访问名称。
+
 ### 设置页：Chat Mode工具配置
 
 Settings 中新增 **Chat Mode工具配置** 页，固定排在“Agent 预设文本”和“Wolfram MCP 设置”之间（`settings.section` order `21.5`）。它管理**内置工具之外**的工具包：
@@ -131,6 +141,7 @@ Wolfram 工具**不在 preset 内注册**：它们由 `@local/dsh-wolfram-mcp` �
 ### 客户端控件
 
 - 在 `conversation.input.left` 注册 `chat-mode-controls`，只在 `agentPreset === 'chat'` 时渲染。
+- 在 `conversation.input.placeholder`（0.3 的链式槽）按会话注册空态提示：`agentPreset === 'chat'` 且草稿为空时显示“开始或继续对话。工作区默认只读、工具默认全部禁用，需手动开启。”。selector 只比较闭包中的固定 `sessionId`（纯函数）；预设切换靠增删注册条目推进该 slot 的版本，占位区域据此重渲染。
 - 使用 shipped `Menu` 组件与主题 token，弹出层 portal 到 body，避免 composer 裁剪。
 - 工具菜单使用 `Menu` 的 `selectedIds` + `selection: 'check'` 多选模式；item 点击只回调 `onSelect`，父组件保持 `open`，因此可以连续勾选。`BUILTIN_TOOL_ITEMS` 固定提供 `shell` / `search`；自定义项来自 Host `GET /dsh-chat-mode/api/state` 的 `custom` 数组，按 `available` 过滤。图标映射为 `{ wolfram: WolframMcpIcon, default: ToolsIcon }`，未知值回退默认图标；Wolfram 图标从 `@local/dsh-wolfram-mcp/client.js` 复制，不新增 `dsh.client.inject` 依赖。
 - 工具状态使用乐观 `pendingTools`：勾选立即更新 check 标记与触发器标签，等 `chatMode` 投影追上后清除；命令失败时回滚。**可用性不参与乐观更新**——它只来自 Host 接口的轮询结果，避免点击刚出现的自定义项时因 pending 更新而闪烁消失。

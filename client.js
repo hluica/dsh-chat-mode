@@ -48,6 +48,9 @@ window.__ModuleLoader__.load({
     /** Locale dictionary namespace owned by this plugin. */
     const NS = 'chatMode'
 
+    /** Agent-preset id that marks a chat session (composer seats and inline hint). */
+    const CHAT_PRESET = 'chat'
+
     /** Owner-only Host route polled by the composer and used by settings. */
     const API = '/dsh-chat-mode/api'
 
@@ -172,6 +175,7 @@ window.__ModuleLoader__.load({
       'tools.search': '联网搜索',
       'tools.wolfram': 'Wolfram',
       'tools.title': '启用或关闭对话模式的高级工具（可多选）',
+      'placeholder.chat': '开始或继续对话。工作区默认只读、工具默认全部禁用，需手动开启。',
       'settings.nav': 'Chat Mode工具配置',
       'settings.title': 'Chat Mode工具配置',
       'settings.intro': '管理内置工具之外的可选工具包：显示、新增与隐藏菜单项，声明工具包是否包含技能，并编辑每个菜单项注入系统提示词的 guidance。内置工具不受本页控制。',
@@ -238,6 +242,7 @@ window.__ModuleLoader__.load({
       'tools.search': 'Web search',
       'tools.wolfram': 'Wolfram',
       'tools.title': 'Enable or disable chat-mode advanced tools (multi-select)',
+      'placeholder.chat': 'Start or continue the conversation. The workspace is read-only by default, and all tools are off until you enable them.',
       'settings.nav': 'Chat Mode tools',
       'settings.title': 'Chat Mode tool configuration',
       'settings.intro': 'Manage optional tool packs beyond the built-in tools: show, add, and hide menu items, declare whether a pack includes related skills, and edit the guidance each item injects into the system prompt. Built-in tools are not controlled here.',
@@ -436,6 +441,16 @@ body[data-dsh-chat-mode="1"] [data-slot="conversation.input.permission"] { displ
     }
 
     /**
+     * Noninteractive inline guidance for a chat session's empty editor.
+     * The chain owner supplies the fallback text, and this entry stays out of
+     * the way when its selector declines; the body is a single inline span.
+     * @param props - slot runtime props with the `chatMode` translator.
+     */
+    function ChatPlaceholder({ t }) {
+      return h('span', { className: 'dsh-chat-placeholder' }, t('placeholder.chat'))
+    }
+
+    /**
      * Composer control for one chat session.
      * @param props - slot runtime props, the injected command writer, and locale.
      */
@@ -443,7 +458,7 @@ body[data-dsh-chat-mode="1"] [data-slot="conversation.input.permission"] { displ
       const preset = useSessions(state => state.byId[sessionId]?.projectionValues?.agentPreset)
       const selection = useProjection('permissions')
       const tools = useProjection('chatMode')
-      const isChat = preset === 'chat'
+      const isChat = preset === CHAT_PRESET
       const [permissionOpen, setPermissionOpen] = useState(false)
       const [toolsOpen, setToolsOpen] = useState(false)
       const [pendingTools, setPendingTools] = useState(null)
@@ -1073,6 +1088,42 @@ body[data-dsh-chat-mode="1"] [data-slot="conversation.input.permission"] { displ
             },
           }),
         }, ChatModeControls))
+
+        // Empty-composer hint (DSH 0.3 chain slot): one entry per chat Session,
+        // so the selector stays a pure function of its fixed session id. Adding
+        // or removing entries bumps the slot's ledger version, which re-renders
+        // the placeholder outlet after a preset switch even though the InputBar
+        // itself does not subscribe to `agentPreset`.
+        const hintEntries = new Map()
+        const syncHints = () => {
+          const byId = ctx.sessions.list.getSnapshot().byId
+          const chatIds = new Set()
+          for (const [sessionId, summary] of Object.entries(byId)) {
+            if (summary?.projectionValues?.agentPreset === CHAT_PRESET) chatIds.add(sessionId)
+          }
+          for (const [sessionId, dispose] of hintEntries) {
+            if (chatIds.has(sessionId)) continue
+            hintEntries.delete(sessionId)
+            dispose()
+          }
+          for (const sessionId of chatIds) {
+            if (hintEntries.has(sessionId)) continue
+            hintEntries.set(sessionId, ctx.slots.inject('conversation.input.placeholder', () => ctx.slots.register({
+              name: 'conversation.input.placeholder',
+              select: (owner) => (owner.sessionId === sessionId ? sessionId : null),
+              locale: NS,
+            }, ChatPlaceholder)))
+          }
+        }
+        ctx.effect(() => {
+          const stop = ctx.sessions.list.subscribe(syncHints)
+          syncHints()
+          return () => {
+            stop()
+            for (const dispose of hintEntries.values()) dispose()
+            hintEntries.clear()
+          }
+        }, 'chat-mode: composer hint')
 
         // The settings page talks to the Host through the same owner-only API
         // the composer uses; no configForms ownership or profile mutation.

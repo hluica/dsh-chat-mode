@@ -61,8 +61,29 @@ assert.deepEqual(module.inject, ['slots', 'sessions', 'locale'])
 const dictionary = {}
 const styles = []
 const registrations = {}
+const registered = []
+const listState = { byId: {} }
+const listListeners = new Set()
+
+/** Record one slot registration so placeholder entries stay inspectable. */
+function registerEntry(options, component) {
+  const entry = { options, component, disposed: false }
+  registered.push(entry)
+  if (registrations[options.name] === undefined) registrations[options.name] = entry
+  return () => { entry.disposed = true }
+}
+
+/** Apply one preset and notify the Session list subscribers. */
+function setPreset(sessionId, agentPreset) {
+  listState.byId[sessionId] = { projectionValues: { agentPreset } }
+  for (const listener of [...listListeners]) listener()
+}
+
 const ctx = {
-  effect: callback => { callback(); return () => {} },
+  effect: callback => {
+    const dispose = callback()
+    return () => { if (typeof dispose === 'function') dispose() }
+  },
   locale: {
     register(namespace, dictionaries) {
       dictionary[namespace] = dictionaries
@@ -77,15 +98,22 @@ const ctx = {
     getSnapshot() { return { revision: 0 } },
   },
   slots: {
-    inject(_name, callback) { callback(); return () => {} },
-    register(options, component) {
-      registrations[options.name] = { options, component }
-      return () => {}
+    inject(_name, callback) {
+      const dispose = callback()
+      return () => { if (typeof dispose === 'function') dispose() }
     },
+    register: registerEntry,
   },
   sessions: {
     binding() {
       return { session: { command: async () => ({ ok: true, value: { matched: true } }) } }
+    },
+    list: {
+      getSnapshot: () => listState,
+      subscribe: (listener) => {
+        listListeners.add(listener)
+        return () => { listListeners.delete(listener) }
+      },
     },
   },
 }
@@ -95,6 +123,9 @@ globalThis.document = {
   head: { append: element => styles.push(element) },
   body: { dataset: {} },
 }
+
+listState.byId.s1 = { projectionValues: { agentPreset: 'chat' } }
+listState.byId.s9 = { projectionValues: { agentPreset: 'standard' } }
 
 module.apply(ctx)
 
@@ -279,5 +310,37 @@ assert.deepEqual(commands, ['/permission workspace-write'])
 // Non-chat sessions render nothing.
 const nonChat = render({ preset: 'standard' })
 assert.equal(nonChat, null, 'non-chat sessions render nothing')
+
+// Empty-composer hint: one chain entry per chat Session, routed by a pure
+// selector; entries are added/removed as the preset changes.
+const hints = () => registered.filter(entry =>
+  entry.options.name === 'conversation.input.placeholder' && !entry.disposed)
+assert.equal(hints().length, 1, 'only the chat Session gets a placeholder entry')
+const hint = hints()[0]
+assert.equal(hint.options.locale, 'chatMode')
+assert.equal(hint.options.select({ sessionId: 's1' }), 's1')
+assert.equal(hint.options.select({ sessionId: 's9' }), null)
+assert.equal(hint.options.select({ sessionId: 'missing' }), null)
+const hintTree = hint.component({ t, sessionId: 's1', matched: 's1' })
+assert.equal(hintTree.type, 'span')
+assert.equal(hintTree.props.className, 'dsh-chat-placeholder')
+assert.equal(hintTree.children[0], 'placeholder.chat')
+assert.equal(
+  dictionary.chatMode.zh['placeholder.chat'],
+  '开始或继续对话。工作区默认只读、工具默认全部禁用，需手动开启。',
+)
+assert.equal(
+  dictionary.chatMode.en['placeholder.chat'],
+  'Start or continue the conversation. The workspace is read-only by default, and all tools are off until you enable them.',
+)
+
+// Switching the Session away from chat disposes its entry.
+setPreset('s1', 'standard')
+assert.equal(hints().length, 0, 'leaving chat disposes the placeholder entry')
+// Switching another Session to chat registers one for that id.
+setPreset('s9', 'chat')
+assert.equal(hints().length, 1)
+assert.equal(hints()[0].options.select({ sessionId: 's9' }), 's9')
+assert.equal(hints()[0].options.select({ sessionId: 's1' }), null)
 
 console.log('chat-mode client: all smoke checks passed')
