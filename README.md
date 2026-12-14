@@ -84,7 +84,7 @@ preset-chat (id: chat, name: Chat, order: 5)
   time-context
   tool-fs（read/readImage 开启，write/edit/applyPatch 关闭）
   tool-fs-search
-  tool-skill（技能目录 + skill 工具；默认被 restrict 隐藏）
+  tool-skill（技能目录 + skill 工具；由 chat-mode 的 skill 门控按包启用）
   tool-ask-user
   tool-web（search + fetch 都注册，web_search 默认被 restrict 隐藏）
   compaction（basic + command-compact + tool-result-pruner）
@@ -121,7 +121,7 @@ Wolfram 工具**不在 preset 内注册**：它们由 `@local/dsh-wolfram-mcp` �
 - **保存即时生效**：设置页通过 `POST/PATCH /dsh-chat-mode/api/tools` 写入配置文件后，Host 半发出进程内事件 `chat-mode/config-changed`；preset 半清空配置缓存并对已知 Chat Agent 重新执行 `applyRestrictions`，下一轮 prompt assembly 也会读取新的 guidance。配置变化不写入 Session。
 - 对**已存在 Agent 的 preset 切换**，preset 插件的 `session/event` listener 在 `agent-preset/selected` 切到 chat 时立即 `applyRestrictions`，早于下一轮 `tools.resolve`；全局 `agent-preset/selected` 在切走时清理条目，避免 `tools/change` 把 Chat 的 deny 重放到其他 preset。restriction 与 `/permission` 命令随 preset 卸载清理，chat→other→chat 不会重复注册。
 - `tools/pre-execute` 兜底：如果某个 batch 在 restriction 变化前已解析，调用被关闭或隐藏的工具会得到明确的 deny 文本。
-- **技能（skills）门控**：预设组合挂载 shipped `@deepseek-ai/dsh-tool-skill`；注册表 `@deepseek-ai/dsh-skill` 常驻 host plane，模型侧 consumer 由 preset 拥有。`skill` 工具默认进入 deny 列表：只有存在**已启用且未隐藏**、且配置了 `skills: true` 的自定义包时，才把 `skill` 从 deny 中移除，下一轮 pre-step 才会发布技能目录；关闭或隐藏该包后重新 deny，目录以空目录替换并停用旧名。发现 `skill` 走 Agent view 并缓存首次成功结果（`skill` 是 preset 层工具，`ctx.tools.definitions()` 的全局视图看不到它），避免自己的 deny 导致后续 reapply 丢失掩码。
+- **技能（skills）门控**：预设组合挂载 shipped `@deepseek-ai/dsh-tool-skill`；注册表 `@deepseek-ai/dsh-skill` 常驻 host plane，模型侧 consumer 由 preset 拥有。`skill` 工具默认进入 deny 列表：只有存在**已启用且未隐藏**、且配置了 `skills: true` 的自定义包时，才把 `skill` 从 deny 中移除（发现走 Agent view 并缓存首次成功结果，避免自己的 deny 导致后续 reapply 丢失掩码）。**技能目录不能只靠 restriction 门控**：DSH `0.3.0-rc.2` 的 `dsh-tool-skill` 按注册作用域为每个 Agent 发布目录，即使 `skill` 工具被 restrict 隐藏或遮蔽也照常发布（该包 README 的 Known Limitations 明确记录了这一行为）。因此 `preset.js` 的 `agent/pre-step` listener 以 `prepend: true` 注册为最外层 waterfall，在 `next()` 返回后按同一个 `skillsEnabled(state, packs)` 判定过滤 `source.kind === 'skill-catalog'` 的用户消息：未启用声明 skills 的包时丢弃工具包刚发布的目录；启用时保留（目录仍由 `tool-skill` 生成并按全局注册表去重）。关闭、取消 `skills` 声明或隐藏该包后，若会话当前可见目录非空，preset 会追加一条 `update: true, entries: []` 的空目录替换消息，停用旧名；这条替换只出现一次，后续未启用状态下不再注入任何目录。`prepend` 是为了包住先注册的 `tool-skill` listener；普通 listener 会被它在外层重新加回目录。
 - 技能的可用性与工具**可用性**无关：配置了 `skills: true` 的包只要处于启用状态，即使 MCP 暂时不可用，`skill` 也保持可见（便于加载安装/排障类技能）；这与 Wolfram 工具本身“不可用时菜单项不显示”是两条独立判定。
 - `skill` 由 chat 组合预置并归 `BUILTIN_TOOL_NAMES` 保留，不能作为自定义包的 `tools` 项配置；工具包通过 `skills` 字段声明技能能力。
 - 状态由**已知的** `command/run` + `command/done` 事件和 `chatMode` 会话投影持久化：`/chat-tools` 成功执行时，投影根据命令参数折叠出 `{ shell, webSearch, custom }`，resume/fork 后恢复；**不写任何插件自定义会话事件**（未知事件类型无法通过 `Session.append()` 带 `ignorable` 标记，会导致会话无法重开）。projection `stateVersion` 为 3。
@@ -135,7 +135,7 @@ Wolfram 工具**不在 preset 内注册**：它们由 `@local/dsh-wolfram-mcp` �
   - 复杂、易错或需要高可靠性的计算、符号推导、数据处理、可视化、形式化验证 → 应当调用 Wolfram 工具；
   - 简单常识算术、观点性问题、创意写作、纯粹的语言任务，或定性解释即可满足 → 直接以文字作答，不调用 Wolfram 工具；
   - 需要更详细的用法时，调用 `skill` 工具加载 `wolfram-language`、`wolfram-notebooks`、`wolfram-paclets` 或 `wolfram-debugging` 技能。
-- 只要存在已启用且未隐藏的 `skills: true` 自定义包，provider 就在 pack guidance 之后追加一条**平台级技能说明**（与具体包无关，不重复注入）：技能目录列出的是全局所有可用技能，其中可能包含本模式未启用或不需要的技能，只加载与当前任务和已启用工具匹配的技能，其余忽略。目录本身由 `@deepseek-ai/dsh-tool-skill` 在 pre-step 以持久 user 消息注入，不受 `complete: true` 影响。
+- 只要存在已启用且未隐藏的 `skills: true` 自定义包，provider 就在 pack guidance 之后追加一条**平台级技能说明**（与具体包无关，不重复注入）：技能目录列出的是全局所有可用技能，其中可能包含本模式未启用或不需要的技能，只加载与当前任务和已启用工具匹配的技能，其余忽略。目录本身由 `@deepseek-ai/dsh-tool-skill` 在 pre-step 以持久 user 消息生成，不受 `complete: true` 影响；是否保留该消息由 chat-mode 最外层 pre-step 的 `skillsEnabled` 门控决定（未启用时不注入，关闭时仅留一条空目录替换）。
 - 自定义包的 guidance 可以在设置页编辑；`guidance` 为空时不注入任何文本。
 - `complete: true` 会抑制工具插件贡献的 prompt section；Chat 的 persona 显式补上了 read / glob / grep 的工具偏好、`web_fetch` / `web_search` 的外部不可信内容与引用要求，以及 Shell 命令的一次性执行、写入/权限与单条命令提权流程。
 - 未勾选、隐藏或不可用时不注入，避免模型看到“应当调用”但工具实际被 deny 的提示。
@@ -195,7 +195,7 @@ plugin_manager install_bundle
 
 - **不提供文件修改工具**：没有 `write`、`edit`、`apply_patch`。如需修改文件，可启用“Shell 命令”并切到“工作区内修改”，或切换到 `standard` / `ptc` 等模式。
 - **不提供 Office 工具、Goal、Plan、Todo、Subagent、Workflow、日程、后台 jobs** 等工具；这是“纯对话”的刻意裁剪。Chat 不挂载 `tool-jobs`，因此 Shell 工具显式设置 `enableRunInBackground: false`，不暴露无法收集的 `run_in_background`；超时的前台命令会被终止。
-- **技能工具按包启用**：Chat 挂载 `tool-skill`，但 `skill` 工具与技能目录默认隐藏，只有启用声明了 `skills: true` 的工具包后才出现。Chat 不挂载 `skill-filesystem`，因此不扫描 `~/.dsh/skills`、项目 `.dsh/skills` / `.agents/skills` 或自定义 skill 根；对话模式只使用 skill 注册表中 host plane 已注册的技能（当前是 Wolfram 内置 provider 与 Office provider）。
+- **技能工具按包启用**：Chat 挂载 `tool-skill`，但 `skill` 工具与技能目录默认隐藏，只有启用声明了 `skills: true` 的工具包后才出现。前者由 `restrict({ deny })` 隐藏，后者由最外层 `agent/pre-step` 过滤 `skill-catalog` 消息实现——DSH `0.3.0-rc.2` 的 `tool-skill` 不读取工具可见性，不能只用 restrict。Chat 不挂载 `skill-filesystem`，因此不扫描 `~/.dsh/skills`、项目 `.dsh/skills` / `.agents/skills` 或自定义 skill 根；对话模式只使用 skill 注册表中 host plane 已注册的技能（当前是 Wolfram 内置 provider 与 Office provider）。
 - **shipped `/permission` slash picker 仍显示完全权限**：本插件通过 preset 作用域命令拒绝它，但无法修改 shipped picker 的进程目录。输入框左侧的权限下拉框才是推荐入口。
 - **CSS 隐藏 shipped 权限控件**：依赖 renderer 的 `data-slot` 锚点；如果未来版本重命名该锚点，控件会重新出现，但 Host 端仍然拒绝完全权限。
 - **preset 不是安全沙箱**：DSH 文档明确 presets 可以执行 Host 代码。这里的权限锁是功能/策略层，不是安全边界；真正的文件限制来自 sandbox policy 与 approval。
@@ -282,6 +282,12 @@ plugin_manager install_bundle
 - 技能目录是宿主注册表的合并结果：若 `dsh-tool-skill` 未加载或 preset 插件加载失败，`skill` 不会出现。检查 Host 日志中 `preset-chat` 的激活诊断。
 - 关闭 Wolfram 包后目录会以空目录替换；这是预期行为，不是故障。
 
+**未启用任何声明 `skills: true` 的工具包时，会话里仍出现 skill-catalog**
+
+- 这是 DSH `0.3.0-rc.2` 的 `dsh-tool-skill` 行为变化导致的：旧版按 `skill` 工具可见性发布目录，当前版按插件注册作用域发布，`restrict` 只隐藏 schema、不再隐藏目录。chat-mode `1.10.2` 起由 `agent/pre-step` 门控目录；确认插件已升级并**重启 DSH**，然后新建 Chat 会话复测。
+- 检查 `preset.js` 的 `agent/pre-step` 注册带 `prepend: true`；如果它在 `tool-skill` listener 之后运行，工具包在外层重新加回的目录不会被丢弃，旧版代码会把未启用包时的目录重新带回。
+- 若已升级且重启后仍出现，检查 `settings` 中该包是否实际处于启用状态（`/chat-tools` 的投影 state 才是会话状态，`tools.json` 里的 `skills: true` 只是声明），并查看 Host 日志中 preset 插件的告警。
+
 **技能目录里有 `office-*` 或本模式用不到的技能**
 
 - 目录来自 host plane 合并的全局注册表（`dsh-skill-office` 等 provider），preset 侧无法按包过滤；`chat_tool_guidance` 的平台说明会要求模型只加载相关技能并忽略其余。
@@ -329,7 +335,7 @@ plugin_manager install_bundle
 
 | 项目            | 值                                                                             |
 | --------------- | ------------------------------------------------------------------------------ |
-| 插件版本        | `1.8.1`                                                                                                          |
+| 插件版本        | `1.10.2`                                                                                                         |
 | 包名            | `@local/dsh-chat-mode`                                                                                           |
 | Loader entry id | `dsh-chat-mode`                                                                                                  |
 | 目标 DSH        | `engines.dsh: ^0.3.0-rc.1`（`peerDependencies["@deepseek-ai/dsh"]` 同步为同一范围）                              |
@@ -339,7 +345,7 @@ plugin_manager install_bundle
 | 会话投影 key    | `chatMode`（`{ shell, webSearch, custom }`，stateVersion `3`，由 `/chat-tools` 命令事件折叠）                    |
 | 工具配置文件    | `$DSH_HOME/dsh-chat-mode/tools.json`（默认 `~/.dsh/dsh-chat-mode/tools.json`，schema version `1`）               |
 | 工具包技能声明  | 可选 `skills: boolean`；默认 Wolfram 包为 `true`（旧配置缺省按 `true`），其他包缺省为 `false`                      |
-| 技能插件        | 预设挂载 `@deepseek-ai/dsh-tool-skill`；`@deepseek-ai/dsh-skill` 由 host plane 常驻；不挂 `skill-filesystem`       |
+| 技能插件        | 预设挂载 `@deepseek-ai/dsh-tool-skill`（目录消息由 preset 最外层 `agent/pre-step` 按 skills 门控过滤）；`@deepseek-ai/dsh-skill` 由 host plane 常驻；不挂 `skill-filesystem` |
 | 设置页          | `settings.section` id `chat-mode-tools`，order `21.5`                                                            |
 | 设置页 API      | `GET /tools`、`POST /tools`、`PATCH /tools`（guidance / hidden / skills）、`GET /candidates`（均在 `/dsh-chat-mode/api` 下，owner-only） |
 | 可用性接口      | `GET /dsh-chat-mode/api/state` → `{ ok: true, result: { wolfram, custom, configPath, configError } }`（owner-only） |
@@ -347,7 +353,7 @@ plugin_manager install_bundle
 | 权限命令        | `/permission read-only\|workspace-write`（preset 作用域 shadow）                                                 |
 | 工具命令        | `/chat-tools [mode off\|shell\|search\|both\|wolfram\|all] [shell on\|off] [search on\|off] [<pack-id> on\|off]` |
 | 工具菜单项      | `shell`（Shell 命令）、`search`（联网搜索）、自定义包（默认 `wolfram`，按可用性显示、可隐藏），多选               |
-| 技能工具        | `skill`（预设挂载；默认 deny，任一已启用且 `skills: true` 的包解除；模型工具列表与配置候选均不包含它）           |
+| 技能工具        | `skill`（预设挂载；默认 deny，任一已启用且 `skills: true` 的包解除）与 `skill-catalog`（同一条件下由最外层 pre-step 保留；关闭时追加空目录替换） |
 | 设置页技能开关  | 每个包一个“本工具包存在相关技能”复选框（读/写 `skills`），新增表单同样提供；提交后即时生效                        |
 | 固定过滤工具    | `cua_run_code`、`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`、`list_mcp_resource_templates`、`list_mcp_resources`、`load_workspace_dependencies`、`read_mcp_resource`（预设作用域 host registry 过滤；不入候选、配置校验拒绝） |
 | Wolfram 工具前缀 | `mcp__WolframLanguage__`                                                                                        |

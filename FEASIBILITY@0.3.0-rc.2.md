@@ -256,3 +256,35 @@
 - 「`working_directory` 工具」已不是 0.3 的工具，新文案不再列举具体名字，避免继续漂移。
 - 验证方式为源码 + 单测 + 真实包隔离探针，没有新建带 Wolfram 的 chat 会话做端到端调用；从注册路径看过滤只影响 `ToolsService` 的 scoped 视图，不会改动 mcp-client 连接、`ctx.tools.register` 注册或 Wolfram 可用性判定。
 - 验证：`npm test` 通过；`npm run build` 全部 verify 检查通过。客户端文案修改需刷新页面（或重启后加载新客户端模块）才可见。
+
+# skill-catalog 的 skills 工具包门控修复
+
+## 2026-12-15 调查并恢复 skill-catalog 门控（v1.10.2）
+
+### 目的与范围
+
+- **问题**：预期只有启用声明 `skills: true` 的工具包后才向上下文注入 `skill-catalog`，但示例会话 `session-5cce20c5-91f4-4a4d-ba2b-221cb776254d` 的 `request/header.tools` 只有 6 个内置工具（`ask_user_question`、`glob`、`grep`、`read`、`read_image`、`web_fetch`），没有 `mcp__WolframLanguage__*` 也没有 `skill`，仍在 `user/message` seq 11 注入了 `source.kind === 'skill-catalog'` 的目录（`office` + 4 个 `wolfram-*`）。
+- **目标**：查明是插件逻辑、上游行为变化还是旧文档误记；恢复「任一已启用且未隐藏、配置了 `skills: true` 的自定义包存在时才注入目录」的预期行为，并让 README/测试与真实行为一致。
+- **边界**：只改 `dsh-chat-mode` 的 `preset.js`、测试、README 与本文件；不改 DSH 安装包、profile、`dsh-tool-skill`/`dsh-skill` 包、技能注册表与全局技能内容。保留既有的 `skill` 工具 restrict、guidance、`/name` 显式技能调用路径与其它工具门控。用户本轮已直接要求恢复行为，按阶段二直接实施并回填。
+
+### 可行性
+
+- **示例会话事实**：会话首行 `agentPreset: "chat"`；唯一 `request/header` 的 6 个工具和唯一 `skill-catalog` 如题所述；日志无任何 `command/run` / `command/done`，所以 `chatMode.custom` 为空（Wolfram 工具包未启用）。`~/.dsh/dsh-chat-mode/tools.json` 中的 `wolfram.skills: true` 只是能力声明，不等于会话启用了该包。会话日志只有 `user/message seq 11` 的目录来源与正文，`system/message` 没有平台技能说明——与 `skillsEnabled(state, packs) === false`、但上游仍发布目录的现象一致。
+- **DSH 0.3.0-rc.2 上游实现（当前实际行为）**：`@deepseek-ai/dsh-tool-skill/src/index.ts` 的 `apply()` 先 `ctx.tools.register(skillTool)`，再注册 `agent/pre-step` 的目录 listener；该 listener 直接 `ctx.skills.snapshot(lookup)` 并构造/追加 `skill-catalog`，**完全不读 `ctx.tools` 或 `skillTool` 的可见性**。源码注释明说“The listener shares the tool's registration scope: every Agent under it receives the catalog, including one whose scope restricts or shadows the tool.”；其 README「Known Limitations and Deferred Work」也写明 “The catalog follows the registration, not the tool the model can call — an Agent whose scope restricts `skill`, or registers a different `skill`, still receives this plugin's catalog”。因此 chat 的 `tools.restrict({ deny: ['skill'] })` 只隐藏 `skill` schema，不能阻止目录注入。
+- **与旧版的行为差异（澄清文档责任）**：npm 上 `@deepseek-ai/dsh-tool-skill@0.2.2-rc.5` 的 `apply()` 在目录 listener 中用 `const toolVisible = ctx.tools.get(skillTool.name, agent) === skillTool`，不可见时令 snapshot 为 `{ skills: [], complete: true }`，并追加空目录替换；其 README 写的是 “When the skill tool is visible”。0.2.2-rc.5 的 `FEASIBILITY`（原技能门控实施与运行时验证）据此记录了 restrict 可隐藏目录，且在 `skills:false` 会话实测没有目录。**结论：旧文档当时与旧上游一致，不是凭空误记；根因是 DSH 0.3.0-rc.2 改成按注册作用域发布后，插件代码与 README 都没有适配**。当前 `dsh-tool-skill` 的 `apply()` 旧 docstring 仍残留 “visibility-matched … restriction … removes both” 的表述，但实际 listener 与 README Known Limitations 已明确相反，应以实现与会话证据为准。
+- **可选接缝**：`dsh-tool-skill` 没有按会话开关目录的 config（`excludedSkills` 只是静态名单）；`ctx.skills` 按 scope 合并 provider，没有“本 Agent 为空”的减法 API；`tool-skill` 是 preset 共享插件，不能按会话动态挂载/卸载。**选定**在 chat-mode 的 `agent/pre-step` 最外层过滤 `decision.messages`：`dsh-agent-loop/src/agent.ts` 的 `step()` 会把 `enter` 决策的 messages 逐条 `session.append('user/message', …, { surfaceOp: 'append' })`，在返回决策前过滤即可阻止注入与持久化。
+- **监听顺序约束**：`@deepseek-ai/cordis/src/events.ts` 的 `waterfall` 按 hooks 数组顺序由外向内包装（首个 listener 最外层）；`ctx.on(..., { prepend: true })` 通过 `unshift` 排到最前。`tool-skill` 在 `cordis.patch.yml` 的 preset `plugins` 中排在 `chat-mode` 之前，且它先注册 listener；chat-mode 若用普通 `ctx.on` 就位于内层，`next()` 后过滤后的 decision 会被外层 `tool-skill` 重新加回目录。用真实 Cordis 4.2.0 的 `/tmp` 探针确认：prepend 的 listener 在外层先 before，再进入已注册 listener，返回后可移除其刚加的目录。
+- **关闭后的旧目录收口**：0.3 的 `tool-skill` 不再自行发空目录替换；若只在未启用时过滤新消息，会话历史中已持久化的旧非空目录仍会留在模型上下文。计划沿用旧版语义：仅当 `session.surface.nodes` 中最新可见的 `skill-catalog` 记录 `entries.length > 0` 时，追加一条 `source: { kind: 'skill-catalog', form: 'catalog', update: true, entries: [] }` 的空目录替换（正文模板与 `tool-skill` 0.3.0-rc.2 的空替换一致）。扫描用非弃用的异步 `session.readEvents()` 与 `session.surface.nodes`，不调用 `snapshotEvents()`/`eventAt()`；空替换写入后下次扫描看到最新目录为空，不会重复。
+
+### 核心进路
+
+- `preset.js`：新增 `SKILL_CATALOG_SOURCE`、`latestVisibleSkillCatalogHasEntries(session)`（异步读可见事件）与 `retireSkillCatalogMessage()`（仿 `dsh-tool-skill` 的空替换消息，`randomUUID()` 生成 `MessageId`，只写普通 `user/message` 决策，不追加自定义 Session 事件）；把现有 `agent/pre-step` listener 的注册改为 `{ prepend: true }` 以包住 `tool-skill`。`await next()` 后若 `!skillsEnabled(stateOf(agent.session), allPacks())`：过滤 `source.kind === 'skill-catalog'` 的决策消息；若此前有可见的非空目录，则追加一条空目录替换。启用时保留 `tool-skill` 原样生成的目录。原有 Timeline 过滤、权限/restriction 逻辑不变；无变化时仍返回原 decision。
+- **不选**：改写 `tool-skill` 源码或 patch 安装包、用 `system-prompt/assemble` 清提示（目录是 user message，不在 sections/contexts）、只靠 `restrict`（已证无效）、或用静态 `excludedSkills` 排除（不能随会话状态切换）。测试桩改为支持 `session.seq`、`session.surface.nodes` 与 `readEvents()`，新增第 25 组断言：prepend 选项；默认关闭时丢弃 `next()` 注入的目录；启用 Wolfram 后保留；关闭后仅追加一次 `update:true, entries:[]` 的替换且后续不再注入；隐藏 skills 包同样收口。**实际与计划的差异**：实现顺序与上述一致，无须改 `cordis.patch.yml`/`config.js`/`client.js`/宿主版本。
+- 文档与版本：`README.md` 修正「restriction 隐藏目录」的旧说法（工作原理、边界、故障排查、版本契约表；同时把此前停留在 `1.8.1` 的插件版本行更新为 `1.10.2`），说明 `prepend` 门控与空目录替换；`package.json` `1.10.1` → `1.10.2`（BUG 修复，不改 DSH peer 范围）。
+
+### 问题与解决办法
+
+- **最外层顺序是修复的关键**：单纯在既有 pre-step listener 里加过滤会被已注册的 `tool-skill` 再补回目录；必须 `prepend: true` 并在 `next()` 之后过滤。已用 Cordis 源码与真实 Cordis 4.2.0 waterfall 探针确认。
+- **旧目录残留**：只过滤新注入不足以让关闭后的模型不再看到旧名字，故在可见非空目录之后追加一次空替换；历史事件不回写。未发布过目录（默认未启用）的会话不会产生任何 `skill-catalog`；从启用切到关闭/隐藏时只会产生一条 `entries: []` 的替换，之后不再产生目录消息。
+- **API 兼容与容错**：读取会话用 `readEvents()` + `surface.nodes`（避免同步弃用 API）；读失败/缺少 API 时 helper 返回 false 且不影响 step。空替换模板与上游 0.3.0-rc.2 对齐，升级 DSH 后需复核模板与 `skill-catalog` source 形状；`/name` 显式调用是 `skill-invocation` source，不是 `skill-catalog`，不纳入本次目录门控（与旧版行为一致）。
+- **验证**：`node scripts/test.mjs`、`npm test`（逻辑 + client smoke）通过；`npm run build` 全部 verify 检查通过（layout/deps/manifest/parse/tests/host-contract/构建系统一致性）；`node --check preset.js` 与 `git diff --check` 通过。**运行期验证待做**：DSH 当前进程加载的是旧版 preset 模块，必须重启 DSH 后新建 Chat 会话，核对默认未启用 Wolfram 时没有 `skill-catalog` 且 `skill` 不在 tools；启用后目录出现；关闭后仅出现一次空目录替换。按 `AGENTS.md` 4.2，本轮先完成文档/构建/本地提交并在交付时提示重启，不自行重启 DSH。

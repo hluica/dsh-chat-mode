@@ -21,7 +21,10 @@
  *   `tools/pre-execute` guard for batches resolved before a toggle;
  * - the shared `skill` loader gate: the chat preset mounts `tool-skill`, and
  *   the tool stays hidden until a custom pack that declares `skills: true` is
- *   enabled. Disposing that restriction publishes the merged skill catalog;
+ *   enabled. DSH 0.3's `tool-skill` publishes its catalog for every Agent in
+ *   its registration scope regardless of a `skill` restriction, so a
+ *   prepended `agent/pre-step` wrapper also gates the `skill-catalog` user
+ *   message and retires an earlier catalog when the pack turns off;
  * - the `chat_tool_guidance` prompt variable consumed by the persona prefix.
  *
  * Custom packs are owned by `$DSH_HOME/dsh-chat-mode/tools.json`; the Host
@@ -34,6 +37,7 @@
  * builtins; the package keeps its empty dependency tree.
  */
 
+import { randomUUID } from 'node:crypto';
 import {
   ALWAYS_INJECTED_TOOL_NAMES,
   SKILL_TOOL_NAME,
@@ -68,6 +72,9 @@ const CHAT_HIDDEN_PROMPT_CONTEXTS = new Set(['timeline:state', 'timeline:mainten
 
 /** Message source kind of Timeline's automatic priority notices. */
 const TIMELINE_PRIORITY_SOURCE = 'timeline-priority';
+
+/** Message source kind of the durable skill catalog published by tool-skill. */
+const SKILL_CATALOG_SOURCE = 'skill-catalog';
 
 /**
  * The preset-scope host registry that keeps Host-injected, chat-irrelevant
@@ -240,6 +247,65 @@ function packEnabled(pack, state) {
  */
 function skillsEnabled(state, packs) {
   return packs.some((pack) => pack.kind === 'custom' && pack.skills === true && packEnabled(pack, state));
+}
+
+/**
+ * Whether the newest visible skill-catalog record on the session surface still
+ * lists skills.
+ *
+ * DSH 0.3's `@deepseek-ai/dsh-tool-skill` no longer checks `skill` tool
+ * visibility: its catalog listener publishes for every Agent under the
+ * registration scope. The chat gate therefore removes catalog messages when no
+ * skills-enabled pack is active, and uses this scan to append one empty
+ * replacement after a previously published catalog must be retired. The scan
+ * mirrors the package's own `catalogHistory()`: only a record visible on the
+ * session surface can be the current catalog.
+ */
+async function latestVisibleSkillCatalogHasEntries(session) {
+  try {
+    if (typeof session?.readEvents !== 'function') return false;
+    const visible = new Set(session.surface?.nodes ?? []);
+    if (visible.size === 0) return false;
+    const events = await session.readEvents();
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index];
+      if (event?.type !== 'user/message') continue;
+      const source = event.data?.source;
+      if (source?.kind !== SKILL_CATALOG_SOURCE) continue;
+      if (!visible.has(event.seq)) continue;
+      return Array.isArray(source.entries) && source.entries.length > 0;
+    }
+  } catch {
+    // A malformed or unavailable session view must not fail the step.
+  }
+  return false;
+}
+
+/**
+ * Build the one-shot empty replacement that retires the names of an earlier
+ * skill catalog. Its shape mirrors tool-skill's replacement message so the
+ * package's digest/history scan and transcript consumers recognize it.
+ */
+function retireSkillCatalogMessage() {
+  return {
+    id: randomUUID(),
+    role: 'user',
+    content: [{
+      type: 'text',
+      text: [
+        '<system-reminder>',
+        'The available skill catalog changed. This complete catalog replaces every earlier available-skills list in this session:',
+        '',
+        '<available_skills>',
+        '</available_skills>',
+        '',
+        'No skills are currently available through the `skill` tool. Do not use names from earlier skill catalogs.',
+        'A user may still invoke a skill directly; its <skill_content> block then appears in this conversation. Follow it, and do not call the `skill` tool for it.',
+        '</system-reminder>',
+      ].join('\n'),
+    }],
+    source: { kind: SKILL_CATALOG_SOURCE, form: 'catalog', update: true, entries: [] },
+  };
 }
 
 /** The pack that owns one model-facing tool name, if any. */
@@ -738,6 +804,11 @@ export async function apply(ctx) {
     return { ...assembled, contexts };
   });
 
+  // `prepend: true` makes this listener the outermost waterfall layer for chat
+  // Agents. tool-skill is mounted before this plugin in the preset, and DSH
+  // 0.3's catalog listener publishes for every Agent under its registration
+  // scope even when `skill` is restricted. Only an outer wrapper can remove
+  // that catalog message after it has been produced.
   ctx.on('agent/pre-step', async ({ agent }, next) => {
     // Fallback for a composition where the creation event did not reach the
     // preset scope: apply restrictions and the permission lock before the step
@@ -759,12 +830,26 @@ export async function apply(ctx) {
     }
     const decision = await next();
     if (decision?.kind !== 'enter' || !Array.isArray(decision.messages)) return decision;
+    let messages = decision.messages;
+    // DSH 0.3's tool-skill follows the registration, not tool visibility (its
+    // known limitation): `tools.restrict({ deny: ['skill'] })` hides only the
+    // loader schema. Gate the durable catalog message here as well, and leave
+    // one empty replacement when an earlier published catalog is retired.
+    if (!skillsEnabled(stateOf(agent.session), allPacks())) {
+      messages = messages.filter((message) => message?.source?.kind !== SKILL_CATALOG_SOURCE);
+      if (await latestVisibleSkillCatalogHasEntries(agent.session)) {
+        messages = [...messages, retireSkillCatalogMessage()];
+      }
+    }
     // Timeline's P0 notices are automatic user-message context; hide them for
     // chat while leaving ordinary user and tool messages untouched.
-    const messages = decision.messages.filter((message) => message?.source?.kind !== TIMELINE_PRIORITY_SOURCE);
-    if (messages.length === decision.messages.length) return decision;
+    messages = messages.filter((message) => message?.source?.kind !== TIMELINE_PRIORITY_SOURCE);
+    if (messages.length === decision.messages.length
+      && messages.every((message, index) => message === decision.messages[index])) {
+      return decision;
+    }
     return { ...decision, messages };
-  });
+  }, { prepend: true });
 
   // A tool registration can land after `agent/created` (or a preset reload can
   // replace the tool set). Re-apply the current per-Agent mask whenever the

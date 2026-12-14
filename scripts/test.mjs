@@ -66,18 +66,24 @@ function harness(options = {}) {
   let projectionDefinition
   let commandCounter = 0
   let hostFilter
+  let nextSeq = 0
+  const surfaceNodes = []
 
   const session = {
     id: 's1',
     header: { agentPreset: 'chat' },
+    get seq() { return nextSeq },
+    surface: { get nodes() { return surfaceNodes } },
     append(type, data) {
-      const event = { type, data }
+      const event = { seq: nextSeq++, type, data }
       events.push(event)
+      if (type === 'user/message') surfaceNodes.push(event.seq)
       if (projectionDefinition !== undefined) {
         projected = projectionDefinition.apply(projected, event)
       }
       return event
     },
+    async readEvents() { return events },
   }
 
   const available = new Set(availableTools)
@@ -909,6 +915,70 @@ const TEST_TOOL = 'team_task_create'
   assert.deepEqual(untouched.messages.map(message => message.id), ['user'])
   const rejected = await preStep({ agent: h.agent }, async () => ({ kind: 'reject' }))
   assert.equal(rejected.kind, 'reject')
+}
+
+// 25. DSH 0.3's tool-skill publishes the skill catalog from its registration
+// scope, not from `skill` tool visibility. The chat gate must therefore wrap
+// that listener (prepend), drop a catalog produced while no skills-enabled
+// pack is active, keep it while one is active, and retire an earlier published
+// catalog with one empty replacement when the pack is turned off or hidden.
+{
+  resetConfig()
+  const SKILL = configModule.SKILL_TOOL_NAME
+  const h = await boot({ tools: ['bash', 'web_search', SKILL, WOLFRAM_EVALUATOR] })
+  assert.equal(h.handlerOptions.get('agent/pre-step')?.prepend, true,
+    'the catalog gate must be the outermost pre-step wrapper around tool-skill')
+  const preStep = h.handlers.get('agent/pre-step')
+  const user = { id: 'user', source: { kind: 'user' }, content: [] }
+  const catalog = {
+    id: 'catalog',
+    source: {
+      kind: 'skill-catalog',
+      form: 'catalog',
+      entries: [{ name: 'wolfram-language', description: 'Wolfram Language' }],
+    },
+    content: [{ type: 'text', text: '<available_skills>wolfram-language</available_skills>' }],
+  }
+
+  let decision = await preStep({ agent: h.agent }, async () => ({ kind: 'enter', messages: [user, catalog] }))
+  assert.deepEqual(decision.messages, [user], 'a catalog injected while the default pack is off must be dropped')
+
+  h.runCommand('chat-tools', ' wolfram on')
+  decision = await preStep({ agent: h.agent }, async () => ({ kind: 'enter', messages: [user, catalog] }))
+  assert.deepEqual(decision.messages, [user, catalog], 'an enabled skills-enabled pack keeps the catalog')
+
+  // The agent loop appends the enter-decision messages to the session surface.
+  h.session.append('user/message', catalog)
+  h.runCommand('chat-tools', ' wolfram off')
+  decision = await preStep({ agent: h.agent }, async () => ({ kind: 'enter', messages: [user, catalog] }))
+  assert.equal(decision.messages.includes(user), true)
+  assert.equal(decision.messages.includes(catalog), false, 'the disabled pack still drops the injected catalog')
+  const retired = decision.messages.find(message => message.source?.kind === 'skill-catalog')
+  assert.ok(retired, 'turning the pack off retires the earlier non-empty catalog')
+  assert.equal(retired.role, 'user')
+  assert.deepEqual(retired.source, { kind: 'skill-catalog', form: 'catalog', update: true, entries: [] })
+  assert.match(retired.content[0].text, /No skills are currently available through the `skill` tool/u)
+  assert.deepEqual(decision.messages.map(message => message.id), ['user', retired.id])
+
+  h.session.append('user/message', retired)
+  decision = await preStep({ agent: h.agent }, async () => ({ kind: 'enter', messages: [user, catalog] }))
+  assert.deepEqual(decision.messages, [user], 'the empty replacement is one-shot and the catalog stays gated')
+  decision = await preStep({ agent: h.agent }, async () => ({ kind: 'enter', messages: [user] }))
+  assert.equal(decision.messages.some(message => message.source?.kind === 'skill-catalog'), false,
+    'a disabled session never receives another catalog or replacement')
+
+  // Hiding a skills-enabled pack has the same effect as turning it off.
+  h.runCommand('chat-tools', ' wolfram on')
+  h.session.append('user/message', catalog)
+  const hidden = configModule.updateToolPack(configModule.getToolsConfig().config, 'wolfram', { hidden: true })
+  assert.equal(hidden.ok, true, hidden.errors === undefined ? '' : configModule.errorText(hidden.errors))
+  setConfig(hidden.config)
+  h.handlers.get('chat-mode/config-changed')()
+  decision = await preStep({ agent: h.agent }, async () => ({ kind: 'enter', messages: [user, catalog] }))
+  assert.deepEqual(decision.messages.filter(message => message.source?.kind === 'skill-catalog')
+    .map(message => message.source), [{ kind: 'skill-catalog', form: 'catalog', update: true, entries: [] }],
+  'hiding the skills pack retires its published catalog too')
+  resetConfig()
 }
 
 console.log('chat-mode preset: all logic checks passed')
