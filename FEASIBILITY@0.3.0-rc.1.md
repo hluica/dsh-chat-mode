@@ -237,8 +237,8 @@
   会话返回 `null`；组件渲染内联 `span` 与 `placeholder.chat` 文案；切走 Chat
   时条目被释放、切到 Chat 时新增；中英字典文案逐字核对。测试替身同步扩展
   （`registered` 注册表、`listState`/`setPreset`、`inject` 的 disposer 链）。
-- **运行期验证**：本次只改客户端 bundle，Host 半未动，不需要重启 Host；GUI
-  页面需刷新以重新加载 `client.js`（本安装未运行 `dev:web` 监视器，不能假定
-  自动热更新）。刷新后待核对：Chat 会话空输入框显示新文案、开始输入后隐藏、
-  清空后恢复、非 Chat 会话保持原提示、空白会话在 hero 中切换预设时提示及时
-  出现/消失，以及控制台无 chain selector 报错。
+- **运行期验证（已完成）**：本次只改客户端 bundle，Host 半未动，不需要重启
+  Host。用户在 GUI 中实测确认：Chat 会话空输入框文案正确更新；开始输入后
+  占位正确隐藏；清空后正确恢复；空白会话切换预设时提示正确更改。非 Chat
+  会话的提示未受影响（由 `placeholderSessionId` 与 `agentPreset` 路由保证，
+  本次未单独复测）；未观察到 chain selector 报错。
