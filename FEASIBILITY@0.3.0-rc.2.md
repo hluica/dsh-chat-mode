@@ -288,3 +288,26 @@
 - **旧目录残留**：只过滤新注入不足以让关闭后的模型不再看到旧名字，故在可见非空目录之后追加一次空替换；历史事件不回写。未发布过目录（默认未启用）的会话不会产生任何 `skill-catalog`；从启用切到关闭/隐藏时只会产生一条 `entries: []` 的替换，之后不再产生目录消息。
 - **API 兼容与容错**：读取会话用 `readEvents()` + `surface.nodes`（避免同步弃用 API）；读失败/缺少 API 时 helper 返回 false 且不影响 step。空替换模板与上游 0.3.0-rc.2 对齐，升级 DSH 后需复核模板与 `skill-catalog` source 形状；`/name` 显式调用是 `skill-invocation` source，不是 `skill-catalog`，不纳入本次目录门控（与旧版行为一致）。
 - **验证**：`node scripts/test.mjs`、`npm test`（逻辑 + client smoke）通过；`npm run build` 全部 verify 检查通过（layout/deps/manifest/parse/tests/host-contract/构建系统一致性）；`node --check preset.js` 与 `git diff --check` 通过。**运行期验证待做**：DSH 当前进程加载的是旧版 preset 模块，必须重启 DSH 后新建 Chat 会话，核对默认未启用 Wolfram 时没有 `skill-catalog` 且 `skill` 不在 tools；启用后目录出现；关闭后仅出现一次空目录替换。按 `AGENTS.md` 4.2，本轮先完成文档/构建/本地提交并在交付时提示重启，不自行重启 DSH。
+
+## 2026-12-15 运行期验证：重启后新 chat 会话
+
+### 目的与范围
+
+- 用户已重启 DSH，并新建 chat 会话 `session-f3377f31-5aad-48bf-9557-cd3f14c7d3d7`，实际走通「默认关闭 → 启用 Wolfram → 加载技能并验证计算 → 关闭 → 继续对话」路径。本轮只读会话日志补做运行期验证，不改代码与配置。
+
+### 可行性
+
+- **会话**：`~/.dsh/sessions/--Users-hanluica-Documents-deepseek-harness-chat-mode--/session-f3377f31-5aad-48bf-9557-cd3f14c7d3d7/session.v4.jsonl.zstd`，首行 `agentPreset: "chat"`，83 条事件、3 个 turn、7 个 step；两条命令事件 `seq 22/23 chat-tools wolfram on` 与 `seq 64/65 chat-tools wolfram off` 均为 `success`。
+- **默认关闭（turn 1）**：`seq 12 request/header` 只有 6 个工具 `ask_user_question`、`glob`、`grep`、`read`、`read_image`、`web_fetch`（无 `skill`、无 `mcp__WolframLanguage__*`）；`seq 8 system/message` 无 Wolfram guidance、无技能目录平台说明；`seq 9–11` 的 user message 来源只有 `user`、`runtime-context`、`time-context`，没有 `skill-catalog`。此前默认注入的缺陷未再出现。
+- **启用 Wolfram（turn 2）**：`seq 23` 命令成功后，`seq 28 system/message` 含 Wolfram guidance 与「技能目录（skill catalog）」平台说明；`seq 30 user/message` 的 `source.kind` 为 `skill-catalog`，`entries` 为 5 个技能（`office`、`wolfram-debugging`、`wolfram-language`、`wolfram-notebooks`、`wolfram-paclets`），无 `update`/`incomplete`；`seq 31 request/header` 有 14 个工具（新增 7 个 `mcp__WolframLanguage__*` 与 `skill`）；`seq 38` 调用 `skill {"name":"wolfram-language"}`，`seq 39` 返回非错误的 `<skill_content name="wolfram-language">`；`seq 44/50/56` 三次 Wolfram 工具调用均成功，验证路径正常。
+- **关闭后（turn 3）**：`seq 64/65` 关闭成功后，`seq 70 system/message` 不再含 Wolfram guidance 或技能目录平台说明；`seq 72 user/message` 为 `source.kind: "skill-catalog"`、`update: true`、`entries: []` 的空目录替换（正文含「No skills are currently available through the skill tool…」与停用旧名的说明）；`seq 73 request/header` 回到 6 个内置工具，无 `skill`/`mcp__WolframLanguage__*`。全会话的 `skill-catalog` 恰好 2 条（`seq 30` 非空首目录、`seq 72` 空替换），没有再出现目录注入。
+- **覆盖边界**：本会话实际覆盖默认关闭、启用、技能加载、工具调用、关闭后的空目录替换；设置页 `skills: false` 与隐藏路径仍由第 25 组逻辑测试覆盖；`seq 72` 之后该会话没有更多 step，所以「空替换只出现一次、后续不再注入」的重复次数由逻辑测试断言补充，运行期只验证了首次出现。
+
+### 核心进路
+
+- 无需额外代码修改：三个 turn 的工具清单、system prompt、user message 来源与 `skill` 加载结果均与 v1.10.2 的预期一致。将本节回填为运行期验证记录，关闭 `runtime-verify`。
+
+### 问题与解决办法
+
+- 未发现新问题。旧的非空目录作为已持久化历史仍留在会话中，但紧随其后的空目录替换明确停用旧名，并同时移除 `skill` 工具与全部 Wolfram 工具；这正是修复后的预期形态。`skill-catalog` 在未启用状态下没有新增；启用后才出现非空目录。
+- 验证：运行期证据来自真实会话文件；编辑本文件后再次执行 `npm test` 与 `npm run build`，确认仍全部通过；仅提交文档回填。
