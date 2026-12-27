@@ -23,4 +23,4 @@
 
 - 探针按拼接字符串精确比较注入依赖，若不同步更新会直接抛错；已与新键一致并通过。
 - `npm run verify` 全绿（Host 契约探针、插件测试与 Client 测试）；验证前清理了系统自动重建的 `.DS_Store`。`plugin_manager.list_bundles` 显示本 bundle 为 `enabled: true` 且无 `error`。
-- **待重启**：当前 Host 进程尚未载入该插件，Chat 预设、设置页与 `/chat-tools` 的运行时行为需重启 DSH 后确认。
+- **运行期验证（2026-12-27 重启后）**：`plugin_manager.list_plugins` 中 `include:dsh-chat-mode` 为 `enabled: true`、`fiberPhase: active`、无错误；`list_bundles` 中本 bundle 版本 `1.10.4`、`enabled: true`、`error: null`；`/dsh-chat-mode/api/tools` 探测返回 `401 unauthorized`；用户确认 UI 无错误且新建会话工作正常。
