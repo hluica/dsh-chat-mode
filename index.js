@@ -80,10 +80,10 @@ function sendJson(res, status, payload) {
 /**
  * Admit only the owner principal for this route.
  *
- * DSH 0.3 admits a Web route before calling its handler and passes the admitted
+ * DSH 0.4 admits a Web route before calling its handler and passes the admitted
  * Peer as the handler's last argument; that Peer is the authoritative answer.
  * The `admit()` fallback covers carriers that supply no Peer, and it needs
- * `connection.authentication` injected: the service reads that sub-service, so
+ * `connection:authentication` injected: the service reads that sub-service, so
  * calling it from a scope without the injection throws.
  * @param ctx - Host context carrying `connection`.
  * @param req - Node request.
@@ -385,7 +385,7 @@ export function apply(ctx) {
   // Optional web dependencies: keep the permission pin and prompt fallback
   // active in a composition without a Web server, and register the tools API
   // only where the browser can reach it.
-  ctx.inject(['webServer', 'connection', 'connection.authentication', 'tools'], (apiCtx) => {
+  ctx.inject(['webServer', 'connection', 'connection:authentication', 'tools'], (apiCtx) => {
     apiCtx.effect(() => apiCtx.webServer.register({
       kind: 'prefix',
       path: API_PREFIX,
