@@ -111,69 +111,8 @@ export const ALWAYS_INJECTED_TOOL_NAMES = Object.freeze([
   'read_mcp_resource',
 ]);
 
-/**
- * DSH Agent Team task-board tools. The Host `tool-agent-team` plugin exposes
- * them only while the caller's root Session has Team mode enabled, so they are
- * owned by the standard Team switch and cannot be repackaged as ordinary
- * custom tools.
- */
-export const TEAM_TASK_TOOL_NAMES = Object.freeze([
-  'team_task_create',
-  'team_task_list',
-  'team_task_get',
-  'team_task_update',
-]);
-
-/**
- * Tools from the standard subagent runtime. The first five are mounted by the
- * Chat preset and are gated inside Chat on the root Session's Team mode;
- * `interrupt_agent` and `list_subagent_models` are reserved against future
- * preset overrides even though this preset does not mount them.
- */
-export const TEAM_DELEGATION_TOOL_NAMES = Object.freeze([
-  'subagent',
-  'subagent_fork',
-  'send_message',
-  'list_agents',
-  'wait_agent',
-  'interrupt_agent',
-  'list_subagent_models',
-]);
-
-/**
- * Every collaboration tool owned by DSH rather than by a user-defined pack.
- * The settings candidate list must omit these names, and config validation
- * must reject names or prefixes that would claim them.
- */
-export const COLLABORATION_TOOL_NAMES = Object.freeze([
-  ...TEAM_TASK_TOOL_NAMES,
-  ...TEAM_DELEGATION_TOOL_NAMES,
-]);
-
 const BUILTIN_TOOL_SET = new Set(BUILTIN_TOOL_NAMES);
 const ALWAYS_INJECTED_TOOL_SET = new Set(ALWAYS_INJECTED_TOOL_NAMES);
-const COLLABORATION_TOOL_SET = new Set(COLLABORATION_TOOL_NAMES);
-
-/**
- * Return the reason a model-facing name may not belong to a custom pack.
- * @param {string} name - trimmed tool name.
- * @returns {string | null} validation message, or null when configurable.
- */
-function customPackToolNameError(name) {
-  if (BUILTIN_TOOL_SET.has(name)) return `"${name}" 是内置工具，不能配置`;
-  if (ALWAYS_INJECTED_TOOL_SET.has(name)) return `"${name}" 是 Host 始终注入的工具，不能配置`;
-  if (COLLABORATION_TOOL_SET.has(name)) return `"${name}" 是智能体协作能力使用的保留工具，不能纳入自定义工具包`;
-  return null;
-}
-
-/**
- * Whether a prefix would claim any reserved collaboration tool.
- * @param {string} prefix - non-empty trimmed pack prefix.
- * @returns {boolean}
- */
-function prefixClaimsCollaborationTool(prefix) {
-  return COLLABORATION_TOOL_NAMES.some((name) => name.startsWith(prefix));
-}
 
 /** Pack ids reserved by the built-in packs and the default Wolfram pack. */
 export const RESERVED_PACK_IDS = Object.freeze(['shell', 'search', WOLFRAM_PACK_ID]);
@@ -305,76 +244,6 @@ function packsOverlap(left, right) {
 }
 
 /**
- * Strip collaboration tool names from a previously hand-edited document before
- * validation. Earlier releases offered these Host tools as candidates, so an
- * existing file may legitimately contain them; rejecting the whole document
- * would silently discard every other custom pack. Explicit tool entries are
- * removed from their pack; a pack whose prefix claims the collaboration family,
- * or whose only contents were reserved names, is removed as a whole.
- * @param {unknown} raw - parsed JSON document.
- * @returns {{ raw: unknown, removedTools: string[], droppedPacks: string[], changed: boolean }}
- */
-function sanitizeLegacyCollaborationTools(raw) {
-  if (!isPlainObject(raw) || !Array.isArray(raw.tools)) {
-    return { raw, removedTools: [], droppedPacks: [], changed: false };
-  }
-  const removed = new Set();
-  const dropped = new Set();
-  const tools = [];
-  let changed = false;
-  const packName = (entry) => (
-    typeof entry?.id === 'string' && entry.id !== ''
-      ? entry.id
-      : typeof entry?.label === 'string' && entry.label !== ''
-        ? entry.label
-        : '未命名工具包'
-  );
-  for (const entry of raw.tools) {
-    if (!isPlainObject(entry)) {
-      tools.push(entry);
-      continue;
-    }
-    let next = entry;
-    if (typeof entry.prefix === 'string' && entry.prefix.trim() !== '') {
-      const prefix = entry.prefix.trim();
-      if (prefixClaimsCollaborationTool(prefix)) {
-        for (const name of COLLABORATION_TOOL_NAMES) {
-          if (name.startsWith(prefix)) removed.add(name);
-        }
-        dropped.add(packName(entry));
-        changed = true;
-        continue;
-      }
-    }
-    if (Array.isArray(entry.tools)) {
-      const kept = [];
-      for (const value of entry.tools) {
-        const name = typeof value === 'string' ? value.trim() : value;
-        if (typeof name === 'string' && COLLABORATION_TOOL_SET.has(name)) {
-          removed.add(name);
-          changed = true;
-        } else {
-          kept.push(value);
-        }
-      }
-      if (kept.length !== entry.tools.length) next = { ...entry, tools: kept };
-    }
-    if (next.prefix === undefined && Array.isArray(next.tools) && next.tools.length === 0) {
-      dropped.add(packName(entry));
-      changed = true;
-      continue;
-    }
-    tools.push(next);
-  }
-  return {
-    raw: changed ? { ...raw, tools } : raw,
-    removedTools: [...removed],
-    droppedPacks: [...dropped],
-    changed,
-  };
-}
-
-/**
  * Validate one pack and append its normalized form to `tools`.
  * @param {unknown} raw - candidate pack.
  * @param {number} index - array index for error paths.
@@ -431,10 +300,6 @@ function normalizePack(raw, index, state) {
       state.errors.push({ path: `${base}.prefix`, message: `必须是非空字符串且不超过 ${MAX_PREFIX_LENGTH} 个字符` });
       return;
     }
-    if (prefixClaimsCollaborationTool(prefix)) {
-      state.errors.push({ path: `${base}.prefix`, message: `"${prefix}" 覆盖了智能体协作能力保留的工具，不能作为工具包前缀` });
-      return;
-    }
   }
   let names;
   if (raw.tools !== undefined) {
@@ -449,9 +314,12 @@ function normalizePack(raw, index, state) {
         return;
       }
       const name = value.trim();
-      const nameError = customPackToolNameError(name);
-      if (nameError !== null) {
-        state.errors.push({ path: `${base}.tools`, message: nameError });
+      if (BUILTIN_TOOL_SET.has(name)) {
+        state.errors.push({ path: `${base}.tools`, message: `"${name}" 是内置工具，不能配置` });
+        return;
+      }
+      if (ALWAYS_INJECTED_TOOL_SET.has(name)) {
+        state.errors.push({ path: `${base}.tools`, message: `"${name}" 是 Host 始终注入的工具，不能配置` });
         return;
       }
       if (!names.includes(name)) names.push(name);
@@ -542,7 +410,7 @@ export function invalidateConfigCache(path) {
 /**
  * Read one configuration file, using the mtime/size cache when possible.
  * @param {string} path - absolute configuration path.
- * @returns {{ config: object, error: string | null, notice: string | null, exists: boolean }}
+ * @returns {{ config: object, error: string | null, exists: boolean }}
  */
 function readConfigFromDisk(path) {
   let stat;
@@ -550,12 +418,11 @@ function readConfigFromDisk(path) {
     stat = statSync(path);
   } catch (error) {
     if (error?.code === 'ENOENT') {
-      return { config: defaultConfig(), error: null, notice: null, exists: false };
+      return { config: defaultConfig(), error: null, exists: false };
     }
     return {
       config: defaultConfig(),
       error: `无法读取工具配置：${error instanceof Error ? error.message : String(error)}`,
-      notice: null,
       exists: false,
     };
   }
@@ -570,7 +437,6 @@ function readConfigFromDisk(path) {
     return {
       config: defaultConfig(),
       error: `无法读取工具配置：${error instanceof Error ? error.message : String(error)}`,
-      notice: null,
       exists: true,
     };
   }
@@ -581,24 +447,15 @@ function readConfigFromDisk(path) {
     const result = {
       config: defaultConfig(),
       error: `工具配置不是有效 JSON：${error instanceof Error ? error.message : String(error)}`,
-      notice: null,
       exists: true,
     };
     configCache.set(path, { mtimeMs: stat.mtimeMs, size: stat.size, result });
     return result;
   }
-  const sanitized = sanitizeLegacyCollaborationTools(raw);
-  const normalized = normalizeConfig(sanitized.raw);
-  const notices = [];
-  if (sanitized.removedTools.length > 0) {
-    notices.push(`已忽略不再作为自定义工具配置的协作工具：${sanitized.removedTools.join('、')}`);
-  }
-  if (sanitized.droppedPacks.length > 0) {
-    notices.push(`已忽略与协作能力冲突的工具包：${sanitized.droppedPacks.join('、')}`);
-  }
+  const normalized = normalizeConfig(raw);
   const result = normalized.ok
-    ? { config: normalized.config, error: null, notice: notices.length > 0 ? notices.join('；') : null, exists: true }
-    : { config: defaultConfig(), error: `工具配置校验失败：${errorText(normalized.errors)}`, notice: null, exists: true };
+    ? { config: normalized.config, error: null, exists: true }
+    : { config: defaultConfig(), error: `工具配置校验失败：${errorText(normalized.errors)}`, exists: true };
   configCache.set(path, { mtimeMs: stat.mtimeMs, size: stat.size, result });
   return result;
 }
@@ -606,7 +463,7 @@ function readConfigFromDisk(path) {
 /**
  * Read the effective configuration.
  * @param {Record<string, string | undefined>} [env] - environment mapping.
- * @returns {{ config: object, error: string | null, notice: string | null, exists: boolean, path: string, displayPath: string }}
+ * @returns {{ config: object, error: string | null, exists: boolean, path: string, displayPath: string }}
  */
 export function getToolsConfig(env = process.env) {
   const path = resolveConfigPath(env);
@@ -645,7 +502,7 @@ export function writeToolsConfig(config, env = process.env) {
     configCache.set(path, {
       mtimeMs: stat.mtimeMs,
       size: stat.size,
-      result: { config: normalized.config, error: null, notice: null, exists: true },
+      result: { config: normalized.config, error: null, exists: true },
     });
   } catch {
     // The next read repopulates the cache.
@@ -706,9 +563,12 @@ export function appendToolPack(config, input) {
         continue;
       }
       const name = value.trim();
-      const nameError = customPackToolNameError(name);
-      if (nameError !== null) {
-        errors.push({ path: 'tools', message: nameError });
+      if (BUILTIN_TOOL_SET.has(name)) {
+        errors.push({ path: 'tools', message: `"${name}" 是内置工具，不能配置` });
+        continue;
+      }
+      if (ALWAYS_INJECTED_TOOL_SET.has(name)) {
+        errors.push({ path: 'tools', message: `"${name}" 是 Host 始终注入的工具，不能配置` });
         continue;
       }
       if (!names.includes(name)) names.push(name);

@@ -19,17 +19,13 @@
  * - the preset-scoped `/chat-tools` command that toggles the packs;
  * - `tools.restrict()` masks that hide disabled packs from the model, plus a
  *   `tools/pre-execute` guard for batches resolved before a toggle;
- * - the standard Agent Teams gate: subagent/delegation tools are available
- *   only while the caller's root Session has Team mode enabled;
  * - the shared `skill` loader gate: the chat preset mounts `tool-skill`, and
  *   the tool stays hidden until a custom pack that declares `skills: true` is
  *   enabled. DSH 0.3's `tool-skill` publishes its catalog for every Agent in
  *   its registration scope regardless of a `skill` restriction, so a
  *   prepended `agent/pre-step` wrapper also gates the `skill-catalog` user
  *   message and retires an earlier catalog when the pack turns off;
- * - the `chat_tool_guidance` prompt variable consumed by the persona prefix;
- * - the separate `chat_team_guidance` prompt variable, which carries the
- *   collaboration contract only while Team mode is enabled.
+ * - the `chat_tool_guidance` prompt variable consumed by the persona prefix.
  *
  * Custom packs are owned by `$DSH_HOME/dsh-chat-mode/tools.json`; the Host
  * half writes that file and emits `chat-mode/config-changed`, which re-applies
@@ -45,12 +41,10 @@ import { randomUUID } from 'node:crypto';
 import {
   ALWAYS_INJECTED_TOOL_NAMES,
   SKILL_TOOL_NAME,
-  TEAM_DELEGATION_TOOL_NAMES,
   WOLFRAM_PACK_ID,
   getToolsConfig,
   invalidateConfigCache,
 } from './config.js';
-import { CHAT_TEAM_GUIDANCE } from './team-prompt.js';
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'chat-mode-preset';
@@ -73,9 +67,6 @@ const CHAT_MODE_PROJECTION = 'chatMode';
 /** Prompt variable referenced by the chat persona prefix. */
 const CHAT_GUIDANCE_VARIABLE = 'chat_tool_guidance';
 
-/** Separate prompt variable referenced by the chat persona prefix for Team. */
-const CHAT_TEAM_GUIDANCE_VARIABLE = 'chat_team_guidance';
-
 /** Timeline prompt-context entries hidden from chat prompt assemblies. */
 const CHAT_HIDDEN_PROMPT_CONTEXTS = new Set(['timeline:state', 'timeline:maintenance']);
 
@@ -84,12 +75,6 @@ const TIMELINE_PRIORITY_SOURCE = 'timeline-priority';
 
 /** Message source kind of the durable skill catalog published by tool-skill. */
 const SKILL_CATALOG_SOURCE = 'skill-catalog';
-
-/** Per-entry cache key used to remember discovered collaboration tools. */
-const TEAM_TOOL_CACHE_KEY = '__chat_team_tools__';
-
-/** Collaboration tools Chat gates directly on the standard Team mode. */
-const TEAM_GATED_TOOL_SET = new Set(TEAM_DELEGATION_TOOL_NAMES);
 
 /**
  * The preset-scope host registry that keeps Host-injected, chat-irrelevant
@@ -336,32 +321,15 @@ function packForTool(toolName, packs) {
   return undefined;
 }
 
-/**
- * Whether one tool call is currently gated by the chat-mode state.
- * @param {string} toolName - model-facing tool name.
- * @param {object} state - folded chatMode tool state.
- * @param {Array<object>} packs - configured built-in and custom packs.
- * @param {boolean} teamActive - whether the caller's root Session has Team mode on.
- * @returns {boolean}
- */
-function isGated(toolName, state, packs, teamActive = false) {
-  if (!teamActive && TEAM_GATED_TOOL_SET.has(toolName)) return true;
+/** Whether one tool call is currently gated by the chat-mode state. */
+function isGated(toolName, state, packs) {
   if (toolName === SKILL_TOOL_NAME) return !skillsEnabled(state, packs);
   const pack = packForTool(toolName, packs);
   return pack !== undefined && !packEnabled(pack, state);
 }
 
-/**
- * Model-facing denial text for a disabled gated tool.
- * @param {string} toolName - model-facing tool name.
- * @param {Array<object>} packs - configured built-in and custom packs.
- * @param {boolean} teamActive - whether the caller's root Session has Team mode on.
- * @returns {string}
- */
-function gateReason(toolName, packs, teamActive = false) {
-  if (!teamActive && TEAM_GATED_TOOL_SET.has(toolName)) {
-    return 'Agent Teams collaboration is disabled in chat mode. Ask the user to enable “智能体团队协作” from the model and reasoning menu before using team tools.';
-  }
+/** Model-facing denial text for a disabled gated tool. */
+function gateReason(toolName, packs) {
   if (toolName === SKILL_TOOL_NAME) {
     return 'The skill tool is disabled in chat mode. Ask the user to enable a tool pack that includes skills (for example “Wolfram”) in the Tools menu (“工具”) before loading skills.';
   }
@@ -496,21 +464,6 @@ export async function apply(ctx) {
       return ctx.tools.getAll().map((definition) => definition.name);
     } catch {
       return [];
-    }
-  };
-
-  /**
-   * Whether the caller's subagent-tree root currently has Team mode enabled.
-   * `agentTeams` is optional so a composition without the Host Team service
-   * still loads Chat and simply keeps the collaboration tools hidden.
-   */
-  const teamEnabledFor = (agent) => {
-    if (agent === undefined) return false;
-    try {
-      const service = ctx.get?.('agentTeams');
-      return service?.isEnabled?.(agent) === true;
-    } catch {
-      return false;
     }
   };
 
@@ -653,24 +606,6 @@ export async function apply(ctx) {
     return names;
   };
 
-  /**
-   * Discover the directly gated collaboration tools visible to one Agent.
-   * A successful first discovery is cached because our own restriction hides
-   * the tools on every later apply while Team mode stays off. When Team is on,
-   * the restriction is lifted and the tools become visible again.
-   */
-  const teamToolNames = (agent, entry) => {
-    let found = [];
-    try {
-      found = TEAM_DELEGATION_TOOL_NAMES.filter((name) => agent.ctx.tools.get(name, agent) !== undefined);
-    } catch {
-      found = [];
-    }
-    if (found.length > 0 && entry !== undefined) entry.known[TEAM_TOOL_CACHE_KEY] = found;
-    if (found.length > 0) return found;
-    return entry?.known?.[TEAM_TOOL_CACHE_KEY] ?? [];
-  };
-
   // The prompt variable is scoped to this preset revision; the Host half
   // registers a global `''` fallback so a missing preset cannot break strict
   // `{{chat_tool_guidance}}` interpolation.
@@ -697,15 +632,6 @@ export async function apply(ctx) {
     // enable or need (for example office-* in a preset without office tools).
     if (skillsEnabled(state, packs)) texts.push(SKILLS_GUIDANCE);
     return texts.join('\n\n');
-  });
-
-  // Agent Teams has its own variable, independent of the tool-pack guidance.
-  // The Host half registers the matching empty fallback for strict persona
-  // interpolation when this preset revision is missing or unloading.
-  ctx.systemPrompt.variable(CHAT_TEAM_GUIDANCE_VARIABLE, (context) => {
-    const agent = context?.agent;
-    if (agent === undefined) return '';
-    return teamEnabledFor(agent) ? CHAT_TEAM_GUIDANCE : '';
   });
 
   /** Forget a Session that switched away from Chat. */
@@ -747,7 +673,6 @@ export async function apply(ctx) {
     entry.busy = true;
     try {
       const packs = allPacks();
-      const teamActive = teamEnabledFor(agent);
       const deny = [];
       const seen = new Set();
       for (const pack of packs) {
@@ -763,17 +688,6 @@ export async function apply(ctx) {
       // catalog and the `skill` tool stay hidden.
       if (!skillsEnabled(state, packs)) {
         for (const name of skillToolNames(agent, entry)) {
-          if (seen.has(name)) continue;
-          seen.add(name);
-          deny.push(name);
-        }
-      }
-      // Standard subagent/delegation tools belong to the Team switch, not to a
-      // chat tool pack. With Team off they stay hidden even though the preset
-      // mounts them for every Chat Agent; with Team on every tree member sees
-      // them, including children whose own chatMode projection defaults off.
-      if (!teamActive) {
-        for (const name of teamToolNames(agent, entry)) {
           if (seen.has(name)) continue;
           seen.add(name);
           deny.push(name);
@@ -851,19 +765,6 @@ export async function apply(ctx) {
   // the selection event itself. The Agent scope is already live; this runs
   // before the next `tools.resolve()` and fixes the first turn after a switch.
   ctx.on('session/event', (session, event) => {
-    if (event.type === 'team/mode') {
-      // Team mode is inherited by the whole subagent tree. Re-evaluate every
-      // known Chat Agent so the root and all descendants update together; the
-      // standard Team service gate remains the single source of truth.
-      for (const entry of agents.values()) {
-        try {
-          applyRestrictions(entry.agent, stateOf(entry.agent.session));
-        } catch (error) {
-          warn(`chat-mode: Team mode restriction failed: ${error instanceof Error ? error.message : String(error)}`);
-        }
-      }
-      return;
-    }
     if (event.type !== 'agent-preset/selected') return;
     if (event.data?.agentPreset !== 'chat') {
       // Switching away must not leave a later `tools/change` replaying the
@@ -986,9 +887,8 @@ export async function apply(ctx) {
   ctx.on('tools/pre-execute', async (exec, next) => {
     if (exec.agent === undefined) return next();
     const packs = allPacks();
-    const teamActive = teamEnabledFor(exec.agent);
-    if (!isGated(exec.name, stateOf(exec.agent.session), packs, teamActive)) return next();
-    return { kind: 'deny', reason: gateReason(exec.name, packs, teamActive) };
+    if (!isGated(exec.name, stateOf(exec.agent.session), packs)) return next();
+    return { kind: 'deny', reason: gateReason(exec.name, packs) };
   });
 
   ctx.inject(['commands'], (commandCtx) => {

@@ -12,8 +12,6 @@
  * - register an empty global fallback for the chat tool-guidance prompt
  *   variable, so a missing/disabled preset plugin can never make the strict
  *   `{{chat_tool_guidance}}` interpolation in the chat persona throw;
- * - register an empty global fallback for the separate Agent Teams guidance
- *   variable, for the same reason;
  * - serve the owner-only `/dsh-chat-mode/api` routes used by the composer tool
  *   menu and the “Chat Mode工具配置” settings page, and persist the custom
  *   tool-pack document in `$DSH_HOME/dsh-chat-mode/tools.json`.
@@ -28,7 +26,6 @@
 import {
   ALWAYS_INJECTED_TOOL_NAMES,
   BUILTIN_TOOL_NAMES,
-  COLLABORATION_TOOL_NAMES,
   appendToolPack,
   ensureConfigFile,
   errorText,
@@ -50,9 +47,6 @@ export const inject = ['permissionPresets', 'systemPrompt'];
 /** Prompt variable consumed by the Chat persona prefix. */
 const CHAT_GUIDANCE_VARIABLE = 'chat_tool_guidance';
 
-/** Separate prompt variable containing Agent Teams collaboration guidance. */
-const CHAT_TEAM_GUIDANCE_VARIABLE = 'chat_team_guidance';
-
 /** Owner-only route prefix shared by the Host and Client halves. */
 const API_PREFIX = '/dsh-chat-mode/api';
 
@@ -65,7 +59,6 @@ const MAX_BODY_BYTES = 256 * 1024;
 /** Built-in names never offered by the settings page's candidate list. */
 const BUILTIN_TOOL_SET = new Set(BUILTIN_TOOL_NAMES);
 const ALWAYS_INJECTED_TOOL_SET = new Set(ALWAYS_INJECTED_TOOL_NAMES);
-const COLLABORATION_TOOL_SET = new Set(COLLABORATION_TOOL_NAMES);
 
 /**
  * Send one JSON response without throwing into the route handler.
@@ -174,7 +167,6 @@ function candidateTools(ctx, config) {
     if (typeof definition?.name !== 'string' || definition.name === '') continue;
     if (BUILTIN_TOOL_SET.has(definition.name)) continue;
     if (ALWAYS_INJECTED_TOOL_SET.has(definition.name)) continue;
-    if (COLLABORATION_TOOL_SET.has(definition.name)) continue;
     byName.set(definition.name, typeof definition.description === 'string' ? definition.description : '');
   }
   return [...byName.entries()]
@@ -220,7 +212,6 @@ function toolsPayload(ctx) {
     exists: snapshot.exists,
     error: snapshot.error,
     config: snapshot.config,
-    notice: snapshot.notice,
     custom: customPackSummary(ctx, snapshot.config),
   };
 }
@@ -371,7 +362,6 @@ export function apply(ctx) {
   // persona's strict variable reference safe even when the preset half is
   // disabled, still loading, or failed.
   ctx.systemPrompt.variable(CHAT_GUIDANCE_VARIABLE, () => '');
-  ctx.systemPrompt.variable(CHAT_TEAM_GUIDANCE_VARIABLE, () => '');
 
   // Materialize the default configuration document on first run so users can
   // inspect and edit it; failures fall back to the in-memory defaults.

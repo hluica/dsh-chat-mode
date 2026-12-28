@@ -224,7 +224,7 @@ window.__ModuleLoader__.load({
       'settings.add': '添加配置',
       'settings.adding': '正在保存…',
       'settings.selectedCount': '已选 {n} 个',
-      'settings.builtinNote': '内置工具（read、read_image、glob、grep、web_fetch、ask_user_question、Shell 命令、联网搜索）与智能体团队协作工具由代码固定，不在此页管理；协作工具由“模型与推理等级”菜单的标准团队开关控制。部分 Host 注入工具已被静默过滤，将始终不可用。',
+      'settings.builtinNote': '内置工具（read、read_image、glob、grep、web_fetch、ask_user_question、Shell 命令、联网搜索）由代码固定，不在此页管理；部分 Host 注入工具已被静默过滤，将始终不可用。',
       'settings.newPackOff': '新配置默认关闭；保存后请在输入框左侧的“工具”菜单中启用。',
       'settings.unsaved': '有未提交的更改',
     }
@@ -291,7 +291,7 @@ window.__ModuleLoader__.load({
       'settings.add': 'Add configuration',
       'settings.adding': 'Saving…',
       'settings.selectedCount': '{n} selected',
-      'settings.builtinNote': 'Built-in tools (read, read_image, glob, grep, web_fetch, ask_user_question, shell commands, web search) and Agent Teams collaboration tools are fixed in code and are not managed here. Collaboration tools follow the standard Team switch in the model and reasoning menu. Some Host-injected tools have been silently filtered out and will always be unavailable.',
+      'settings.builtinNote': 'Built-in tools (read, read_image, glob, grep, web_fetch, ask_user_question, shell commands, web search) are fixed in code and are not managed here. Some Host-injected tools have been silently filtered out and will always be unavailable.',
       'settings.newPackOff': 'New packs are off by default; enable one from the Tools menu left of the composer after saving.',
       'settings.unsaved': 'Unsaved changes',
     }
@@ -679,7 +679,6 @@ body[data-dsh-chat-mode="1"] [data-slot="conversation.input.permission"] { displ
       const [custom, setCustom] = useState([])
       const [path, setPath] = useState('')
       const [configError, setConfigError] = useState(null)
-      const [configNotice, setConfigNotice] = useState(null)
       const [configLoadError, setConfigLoadError] = useState(null)
       const [loading, setLoading] = useState(true)
       const [candidates, setCandidates] = useState(null)
@@ -705,7 +704,6 @@ body[data-dsh-chat-mode="1"] [data-slot="conversation.input.permission"] { displ
         setCustom(Array.isArray(snapshot?.custom) ? snapshot.custom : [])
         setPath(typeof snapshot?.path === 'string' ? snapshot.path : '')
         setConfigError(typeof snapshot?.error === 'string' && snapshot.error !== '' ? snapshot.error : null)
-        setConfigNotice(typeof snapshot?.notice === 'string' && snapshot.notice !== '' ? snapshot.notice : null)
         setConfigLoadError(null)
         setDrafts((previous) => {
           const next = {}
@@ -857,9 +855,6 @@ body[data-dsh-chat-mode="1"] [data-slot="conversation.input.permission"] { displ
           h('code', null, path === '' ? t('settings.configPathUnknown') : path),
           configError !== null
             ? h('p', { className: 'dsh-chat-alert', role: 'alert' }, `${t('settings.configError')}: ${configError}`)
-            : null,
-          configNotice !== null
-            ? h('p', { className: 'dsh-chat-notice', role: 'status' }, configNotice)
             : null,
           configLoadError !== null
             ? h('p', { className: 'dsh-chat-alert', role: 'alert' }, `${t('settings.configLoadFailed')}: ${configLoadError}`)

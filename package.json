@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-chat-mode",
-  "version": "1.11.0",
+  "version": "1.10.4",
   "private": true,
   "type": "module",
   "description": "Conversation-first Agent preset: reads files only on request, keeps one-shot shell commands, web search, and configurable tool packs opt-in, and locks permission to read-only or workspace-write.",
@@ -32,7 +32,6 @@
   "files": [
     "index.js",
     "preset.js",
-    "team-prompt.js",
     "client.js",
     "cordis.patch.yml",
     "icon.svg",

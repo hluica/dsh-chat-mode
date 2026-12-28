@@ -59,12 +59,6 @@ export async function probeHost({ root, patchId, check }) {
     check('persona describes one-shot shell calls and escalation', patch.includes('一次性调用') && patch.includes('sandbox_permissions'));
     check('persona is complete', patch.includes('complete: true'));
     check('persona references the chat tool guidance variable', patch.includes('{{chat_tool_guidance}}'));
-    check('persona references the separate Agent Teams guidance variable', patch.includes('{{chat_team_guidance}}'));
-    check('preset mounts the standard subagent control tool', patch.includes("name: '@deepseek-ai/dsh-tool-subagent-control'"));
-    check('preset mounts the standard spawn and fork subagent tools',
-      (patch.match(/name: '@deepseek-ai\/dsh-tool-subagent'/gu) ?? []).length === 2
-      && patch.includes('provider: spawn')
-      && patch.includes('provider: fork'));
     check('preset mounts the skill loader', patch.includes("name: '@deepseek-ai/dsh-tool-skill'"), patch);
     check('the skill registry stays host-plane', !patch.includes("name: '@deepseek-ai/dsh-skill'"), patch);
     check('preset-local skill discovery is not mounted', !patch.includes("name: '@deepseek-ai/dsh-skill-filesystem'"), patch);
@@ -95,9 +89,6 @@ export async function probeHost({ root, patchId, check }) {
       { name: 'load_workspace_dependencies', description: 'Load workspace dependencies.' },
       { name: 'read_mcp_resource', description: 'Read an MCP resource.' },
       { name: 'team_task_create', description: 'Create a shared team task.' },
-      { name: 'subagent', description: 'Start a teammate.' },
-      { name: 'custom_host_tool', description: 'A configurable host tool.' },
-      { name: 'custom_host_tool_two', description: 'Another configurable host tool.' },
     ];
     const apiCtx = {
       webServer: {
@@ -145,11 +136,8 @@ export async function probeHost({ root, patchId, check }) {
     mod.apply(ctx);
 
     check('Host half materializes the default configuration file', existsSync(config.resolveConfigPath()), config.resolveConfigPath());
-    check('Host half registers both guidance fallbacks',
-      variables.length === 2 && variables[0][0] === 'chat_tool_guidance' && variables[1][0] === 'chat_team_guidance',
-      JSON.stringify(variables.map(([name]) => name)));
-    check('both guidance fallbacks are empty',
-      variables.every(([, provider]) => provider() === ''), JSON.stringify(variables.map(([, provider]) => provider())));
+    check('Host half registers the guidance fallback', variables.length === 1 && variables[0][0] === 'chat_tool_guidance', JSON.stringify(variables.map(([name]) => name)));
+    check('the guidance fallback is empty', variables[0][1]() === '', JSON.stringify(variables[0][1]()));
 
     // ---- Pack-level skills declaration -----------------------------------
     const shippedConfig = config.defaultConfig();
@@ -157,7 +145,7 @@ export async function probeHost({ root, patchId, check }) {
       && shippedConfig.tools[0]?.skills === true, JSON.stringify(shippedConfig.tools[0]));
     const normalizedPacks = config.normalizeConfig({
       version: 1,
-      tools: [...shippedConfig.tools, { id: 'pack-x', label: 'X', icon: 'default', tools: ['custom_host_tool'] }],
+      tools: [...shippedConfig.tools, { id: 'pack-x', label: 'X', icon: 'default', tools: ['team_task_create'] }],
     });
     check('packs without a skills declaration default to false', normalizedPacks.ok === true
       && normalizedPacks.config.tools[1].skills === false, JSON.stringify(normalizedPacks));
@@ -166,19 +154,6 @@ export async function probeHost({ root, patchId, check }) {
       tools: [{ id: 'pack-skill', label: 'Skill', icon: 'default', tools: [config.SKILL_TOOL_NAME] }],
     });
     check('packs cannot claim the skill tool', claimedSkill.ok === false, JSON.stringify(claimedSkill.errors));
-    for (const name of config.COLLABORATION_TOOL_NAMES) {
-      const reservedTool = config.normalizeConfig({
-        version: 1,
-        tools: [{ id: 'pack-team', label: 'Team', icon: 'default', tools: [name] }],
-      });
-      if (reservedTool.ok !== false) throw new Error(`reserved collaboration tool was accepted: ${name}`);
-    }
-    const reservedPrefix = config.normalizeConfig({
-      version: 1,
-      tools: [{ id: 'pack-team-prefix', label: 'Team prefix', icon: 'default', prefix: 'team_task_' }],
-    });
-    check('packs cannot claim a prefix covering collaboration tools',
-      reservedPrefix.ok === false, JSON.stringify(reservedPrefix.errors));
     check('Host half listens for session/created', typeof handlers.get('session/created') === 'function');
     check('Host half listens for session/event', typeof handlers.get('session/event') === 'function');
     check('Host half registers the tools route', routes.length === 1
@@ -251,20 +226,18 @@ export async function probeHost({ root, patchId, check }) {
       .find(tool => tool.name.startsWith('mcp__WolframLanguage__'))?.configured === true, candidates.body);
     check('candidates name the configured pack', candidatePayload.result.tools
       .find(tool => tool.name.startsWith('mcp__WolframLanguage__'))?.configuredBy === 'Wolfram', candidates.body);
-    check('candidates include configurable host-level tools', candidateNames.includes('custom_host_tool'), candidates.body);
-    check('candidates exclude collaboration tools',
-      config.COLLABORATION_TOOL_NAMES.every(name => !candidateNames.includes(name)), candidates.body);
+    check('candidates include configurable host-level tools', candidateNames.includes('team_task_create'), candidates.body);
     const alwaysInjected = [...config.ALWAYS_INJECTED_TOOL_NAMES];
     check('candidates exclude always-injected host tools', alwaysInjected.every(name => !candidateNames.includes(name)), candidates.body);
     check('candidates mark configured tools', candidatePayload.result.tools
-      .find(tool => tool.name === 'custom_host_tool')?.configured === false, candidates.body);
+      .find(tool => tool.name === 'team_task_create')?.configured === false, candidates.body);
 
     // ---- POST a new pack -------------------------------------------------
 
     emitted.length = 0;
     const added = await request('/dsh-chat-mode/api/tools', 'POST', {
-      label: '研究工具',
-      tools: ['custom_host_tool'],
+      label: '团队任务',
+      tools: ['team_task_create'],
       guidance: '团队任务工具：仅在用户要求时使用。',
     });
     const addedPayload = payload(added);
@@ -272,15 +245,15 @@ export async function probeHost({ root, patchId, check }) {
       && addedPayload.ok === true
       && addedPayload.result.config.tools.length === 2, added.body);
     const addedPack = addedPayload.result.config.tools[1];
-    check('POST tools generates a default-icon pack', addedPack.label === '研究工具'
+    check('POST tools generates a default-icon pack', addedPack.label === '团队任务'
       && addedPack.icon === 'default'
       && addedPack.guidance === '团队任务工具：仅在用户要求时使用。'
       && Array.isArray(addedPack.tools)
-      && addedPack.tools.includes('custom_host_tool'), added.body);
+      && addedPack.tools.includes('team_task_create'), added.body);
     check('POST tools creates a pack without skill-catalog access', addedPack.skills === false, added.body);
     const skillsAdded = await request('/dsh-chat-mode/api/tools', 'POST', {
       label: '带技能包',
-      tools: ['custom_host_tool_two'],
+      tools: ['team_task_update'],
       skills: true,
     });
     check('POST tools accepts a skills declaration', skillsAdded.statusCode === 200
@@ -292,9 +265,9 @@ export async function probeHost({ root, patchId, check }) {
     check('new pack is visible to the composer', stateAfterAdd.result.custom.some(pack => pack.id === addedPack.id && pack.available === true && pack.hidden === false), JSON.stringify(stateAfterAdd.result.custom));
     const candidatesAfterAdd = payload(await request('/dsh-chat-mode/api/candidates'));
     check('new pack marks its tool configured', candidatesAfterAdd.result.tools
-      .find(tool => tool.name === 'custom_host_tool')?.configured === true, JSON.stringify(candidatesAfterAdd.result.tools));
+      .find(tool => tool.name === 'team_task_create')?.configured === true, JSON.stringify(candidatesAfterAdd.result.tools));
     check('new pack names itself as the tool owner', candidatesAfterAdd.result.tools
-      .find(tool => tool.name === 'custom_host_tool')?.configuredBy === '研究工具', JSON.stringify(candidatesAfterAdd.result.tools));
+      .find(tool => tool.name === 'team_task_create')?.configuredBy === '团队任务', JSON.stringify(candidatesAfterAdd.result.tools));
 
     // ---- PATCH guidance and hidden ---------------------------------------
 
