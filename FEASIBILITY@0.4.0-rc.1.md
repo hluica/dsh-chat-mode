@@ -140,4 +140,5 @@
 
 - **实现差异**：计划只要求门控五个委派工具；实现只对 Agent view 实际发现到的工具做 deny，未把 Host 任务工具加入 Chat deny（仍由 `tool-agent-team` 单一负责），但保留名单仍覆盖 11 个名称并对 prefix 生效。这样既不改变 Host 的根树动态视图，也防止普通自定义包收编协作工具。旧配置处理采用“忽略并提示”而不是让整个文件回退默认；新增 `GET /tools` 的 `notice` 和设置页状态提示。
 - **测试覆盖**：`scripts/test.mjs` 新增 Team 关闭/开启/初始开启、缺失服务、变量独立性、保留名称与 prefix、旧配置清理测试；`scripts/host-contract.mjs` 覆盖三项预设行、两个 fallback、常规候选可用、协作工具不入候选、保留名称拒绝及新字段正常通过。测试夹具不再用 `team_task_create` 充当普通自定义工具。
-- **静态验证**：清理 macOS 自动生成的 `.DS_Store` 与 `.git/.DS_Store` 后，`npm run verify` 全部通过（布局、清单、两项构建一致性、解析、`npm test`、Host 契约探针）；初始 `verify` 仅因这两个边角文件失败，清理后通过。当前尚未启用插件执行运行期检查，待重新启用后补记结果。
+- **静态验证**：清理 macOS 自动生成的 `.DS_Store` 与 `.git/.DS_Store` 后，`npm run verify` 全部通过（布局、清单、两项构建一致性、解析、`npm test`、Host 契约探针）；初始 `verify` 仅因这两个边角文件失败，清理后通过。
+- **运行期验证（2026-12-28 插件重新启用后）**：用 `plugin_manager.set_bundle` 重新启用 `@local/dsh-chat-mode`，返回 `application: applied`；`list_plugins` 中 `include:dsh-chat-mode` 为 `enabled: true`、`fiberPhase: active` 且无错误。在 GUI 新建临时空白会话并选择 Chat 后，输入框左侧出现“权限：仅可查看”“工具：全部关闭”，模型与推理等级菜单中显示“智能体团队协作 / 关闭”；进入面板可看到“开启智能体团队协作”开关，打开时模型栏出现团队图标，关闭后恢复关闭状态。验证会话未发送消息、未创建子智能体；结束前已切回用户原会话并移除标准开关测试写入的 `agent-team` profile 覆盖。对 `/dsh-chat-mode/api/state` 的匿名探测返回 `401`，符合 owner-only 设计。未做 DSH 进程级重启，插件 bundle 的重新启用已即时生效。
