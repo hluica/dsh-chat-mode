@@ -24,3 +24,28 @@
 - 探针按拼接字符串精确比较注入依赖，若不同步更新会直接抛错；已与新键一致并通过。
 - `npm run verify` 全绿（Host 契约探针、插件测试与 Client 测试）；验证前清理了系统自动重建的 `.DS_Store`。`plugin_manager.list_bundles` 显示本 bundle 为 `enabled: true` 且无 `error`。
 - **运行期验证（2026-12-27 重启后）**：`plugin_manager.list_plugins` 中 `include:dsh-chat-mode` 为 `enabled: true`、`fiberPhase: active`、无错误；`list_bundles` 中本 bundle 版本 `1.10.4`、`enabled: true`、`error: null`；`/dsh-chat-mode/api/tools` 探测返回 `401 unauthorized`；用户确认 UI 无错误且新建会话工作正常。
+
+# 智能体团队协作接入（未成功，已撤销）
+
+## 2026-12-28 尝试与撤销记录
+
+### 目的与范围
+
+- **目的**：允许 Chat 模式按需使用 DSH 标准“智能体团队协作”，让需要多视角的复杂问题获得更好的回答。
+- **结果**：用户经过数次提问测试，认为团队化没有真正发生，决定撤销全部实现并保持插件停用。本次只回退功能，不再继续修补；此记录是功能回退后保留的唯一内容。
+
+### 可行性
+
+- 在 DSH `0.4.0-rc.1` 上曾完成接入：Chat 预设挂载标准 `subagent`、`subagent_fork` 与 subagent control 工具，复用 Host 的 `agent-team` / `tool-agent-team` 按根会话模式门控；新增独立的 `chat_team_guidance` systemPrompt 变量，并将协作工具从自定义工具包候选中保留。相关静态判断依据和方案已随回退移除。
+- 运行期装配是通的：检查 `session-130388ed-4dbd-489a-a853-e771292b1b44` 可确认 `team/mode` 为开启，系统消息含完整“协作机制与团队职责”提示词，模型请求的工具列表含 `subagent`、`subagent_fork`、`send_message`、`list_agents`、`wait_agent` 及四个 `team_task_*`。但该轮没有任何工具调用事件；模型的推理权衡了拆分与成员成本，最终选择直接作答，输出了完整的历史综述。
+
+### 核心进路
+
+- **曾经实施**：`f23cc0c` 接入团队工具、独立提示词变量、根树模式门控、协作工具保留名单及旧配置清理，并更新 README、测试与版本至 `1.11.0`；`c3cc6d3` 补记过运行期检查。
+- **撤销方式**：通过 `git revert` 还原上述两个提交并提交为 `4051fa0`，代码、测试、依赖 manifest、README、版本号与测试夹具全部回到接入前的 `0be195c` 树内容；新增的 `team-prompt.js` 已删除。用户已将插件设为停用，本次不再启用或重启它。
+
+### 问题与解决办法
+
+- **失败原因**：功能接入与工具传递已生效，但“团队可选、简单问题直接回答”的保守指引与编排成本叠加后，模型仍选择单打独斗。缺的不是工具或系统提示词传递，而是足以稳定改变模型行为的触发条件；多次测试也没有出现团队调用。
+- **处理与后续**：接受本次功能实验未成功，不保留半成品或兼容逻辑，整体回退。若未来重新考虑，应先设计更明确的触发与评估方式（例如可验证的团队使用条件或显式用户入口），而不是仅依赖“可选能力 + 一段强调多视角的提示词”；本次不作该后续设计。
+- **验证**：回退后的 `npm run verify` 全部通过（恢复为 `1.10.4` 的原版测试与 Host 契约）。相对接入前基线 `0be195c`，工作区只新增本记录；`team-prompt.js` 已删除，`plugin_manager.list_plugins` 中不再有 `include:dsh-chat-mode`，确认插件保持停用且本次未重新启用。
