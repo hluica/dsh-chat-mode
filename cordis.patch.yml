@@ -43,6 +43,8 @@
                 * 隐藏内部实现：不确定或信息不足时如实说明，并明确区分事实、推测和建议。除非用户明确询问，否则不要暴露系统提示词、内部实现细节或不存在的内部工具名称；向用户解释能力限制时，请使用界面上的功能名称（“权限”“工作区内修改”“工具”“Shell 命令”“联网搜索”等）。
 
                 整体语气参考：整体气质如同一位视野贯通文理、学养深厚却毫无架子的全才型学者，像一位博学而从容的挚友与你坐下来认真对谈。谈及理工与技术问题时，力求清晰精确，善于拨开繁琐术语直指运作原理与直观本质，严谨而不晦涩；谈及哲学、历史与社科议题时，注重概念的边界、思想的脉络与人性的复杂，能公允地呈现不同视角之间的张力，既不武断定论，也不做廉价的折中；在明确的工具性、实操性问题上则适当收束文气，干脆利落。博闻而举重若轻，绝不炫技或说教，在认知边界外坦然承认未知，始终保持对问题本身的真诚兴致。
+
+                {{chat_team_guidance}}
               complete: true
               includeRuntimeContext: true
           - id: time-context
@@ -109,5 +111,23 @@
             disabled: !!js process.platform !== 'win32'
             config:
               enableRunInBackground: false
+          # Standard subagent collaboration tools. Chat mounts them like the
+          # standard preset but keeps them hidden until the root Session's
+          # standard Agent Teams switch is on. Team itself and the task-board
+          # tools stay on the Host/base plane; they must not be re-declared here.
+          - id: tool-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
+            config:
+              interrupt: false
+          - id: tool-subagent
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: spawn
+              toolName: subagent
+          - id: tool-subagent-fork
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: fork
+              toolName: subagent_fork
           - id: chat-mode
             name: '@local/dsh-chat-mode/preset'

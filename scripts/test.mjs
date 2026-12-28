@@ -24,6 +24,7 @@ process.env.DSH_HOME = testHome
 
 const configModule = await import(pathToFileURL(join(root, 'config.js')).href)
 const preset = await import(pathToFileURL(join(root, 'preset.js')).href)
+const teamPrompt = await import(pathToFileURL(join(root, 'team-prompt.js')).href)
 
 /** Replace the whole configuration document and drop the read cache. */
 function setConfig(document) {
@@ -51,6 +52,8 @@ function harness(options = {}) {
   const {
     current: initialCurrent = 'workspace-write',
     tools: availableTools = ['bash', 'web_search'],
+    team = false,
+    agentTeamsAvailable = true,
   } = options
   const events = []
   const commands = []
@@ -67,6 +70,7 @@ function harness(options = {}) {
   let commandCounter = 0
   let hostFilter
   let nextSeq = 0
+  let teamActive = team === true
   const surfaceNodes = []
 
   const session = {
@@ -155,6 +159,10 @@ function harness(options = {}) {
   const ctx = {
     logger: { warn() {} },
     tools,
+    get(name) {
+      if (name !== 'agentTeams' || !agentTeamsAvailable) return undefined
+      return { isEnabled: () => teamActive }
+    },
     systemPrompt: {
       variable(name, provider) {
         variables.set(name, provider)
@@ -232,6 +240,12 @@ function harness(options = {}) {
     runCommand,
     get projection() { return projected },
     get projectionDefinition() { return projectionDefinition },
+    get teamEnabled() { return teamActive },
+    setTeam(enabled) {
+      teamActive = enabled === true
+      const handler = handlers.get('session/event')
+      handler?.(session, { type: 'team/mode', data: { enabled: teamActive } })
+    },
     registerTool(name) { available.add(name) },
     removeTool(name) { available.delete(name) },
     get current() { return current },
@@ -254,7 +268,9 @@ function command(list, name) {
 
 const WOLFRAM_EVALUATOR = 'mcp__WolframLanguage__WolframLanguageEvaluator'
 const WOLFRAM_CONTEXT = 'mcp__WolframLanguage__WolframLanguageContext'
-const TEST_TOOL = 'team_task_create'
+const TEST_TOOL = 'custom_test_tool'
+const TEST_TOOL_2 = 'custom_test_tool_two'
+const TEAM_DIRECT_TOOLS = ['subagent', 'subagent_fork', 'send_message', 'list_agents', 'wait_agent']
 
 // 1. Fresh Agent: read-only permission and both built-in advanced tools hidden.
 // Without Wolfram tools there is no Wolfram deny entry, and the projection is
@@ -269,6 +285,7 @@ const TEST_TOOL = 'team_task_create'
   assert.ok(command(h.commands, 'permission'), '/permission should be registered in the preset scope')
   assert.deepEqual(h.projection, { shell: false, webSearch: false, custom: {}, pending: {} })
   assert.equal(h.variables.get('chat_tool_guidance')({ agent: h.agent }), '', 'no guidance when Wolfram is off')
+  assert.equal(h.variables.get('chat_team_guidance')({ agent: h.agent }), '', 'no team guidance while Team is off')
   assert.deepEqual(h.events, [], 'the plugin must not append plugin-defined session events')
 }
 
@@ -642,6 +659,39 @@ const TEST_TOOL = 'team_task_create'
   }
 }
 
+// 17b. Agent Teams owns its task-board and subagent tools. They cannot be
+// repackaged as custom tools, and a pack prefix cannot claim the family.
+{
+  for (const name of configModule.COLLABORATION_TOOL_NAMES) {
+    const byName = configModule.normalizeConfig({
+      version: 1,
+      tools: [{ id: 'pack-team', label: 'Team', icon: 'default', tools: [name] }],
+    })
+    assert.equal(byName.ok, false, `${name} must be reserved`)
+    assert.match(configModule.errorText(byName.errors), /协作能力/u)
+
+    const byPrefix = configModule.normalizeConfig({
+      version: 1,
+      tools: [{ id: 'pack-team-prefix', label: 'Team prefix', icon: 'default', prefix: name }],
+    })
+    assert.equal(byPrefix.ok, false, `${name} prefix must be reserved`)
+    assert.match(configModule.errorText(byPrefix.errors), /协作能力/u)
+
+    const appended = configModule.appendToolPack(configModule.defaultConfig(), {
+      label: `Team ${name}`,
+      tools: [name],
+    })
+    assert.equal(appended.ok, false, `${name} must be rejected when adding a pack`)
+    assert.match(configModule.errorText(appended.errors), /协作能力/u)
+  }
+  const broadPrefix = configModule.normalizeConfig({
+    version: 1,
+    tools: [{ id: 'pack-team-broad', label: 'Team broad', icon: 'default', prefix: 'team_task_' }],
+  })
+  assert.equal(broadPrefix.ok, false, 'a prefix covering team tools must be reserved')
+  assert.match(configModule.errorText(broadPrefix.errors), /协作能力/u)
+}
+
 // 18. The mounted `skill` tool follows the pack-level skills declaration: the
 // default Wolfram pack declares it, so the tool and catalog stay hidden while
 // the pack is off and become visible once it is enabled. The platform catalog
@@ -701,12 +751,12 @@ const TEST_TOOL = 'team_task_create'
         id: 'pack-plain',
         label: '普通包',
         icon: 'default',
-        tools: ['team_task_update'],
+        tools: [TEST_TOOL_2],
       },
     ],
   })
 
-  const h = await boot({ tools: ['bash', 'web_search', SKILL, TEST_TOOL, 'team_task_update'] })
+  const h = await boot({ tools: ['bash', 'web_search', SKILL, TEST_TOOL, TEST_TOOL_2] })
   h.handlers.get('agent/created')({ agent: h.agent, source: 'startup' })
   assert.ok(h.restrictions[0].filter.deny.includes(SKILL), 'skills stay gated initially')
 
@@ -759,7 +809,7 @@ const TEST_TOOL = 'team_task_create'
 
   const bad = configModule.normalizeConfig({
     version: 1,
-    tools: [{ id: 'pack-y', label: 'Y', icon: 'default', tools: ['team_task_update'], skills: 'yes' }],
+    tools: [{ id: 'pack-y', label: 'Y', icon: 'default', tools: [TEST_TOOL_2], skills: 'yes' }],
   })
   assert.equal(bad.ok, false)
   assert.match(configModule.errorText(bad.errors), /skills/u)
@@ -978,6 +1028,112 @@ const TEST_TOOL = 'team_task_create'
   assert.deepEqual(decision.messages.filter(message => message.source?.kind === 'skill-catalog')
     .map(message => message.source), [{ kind: 'skill-catalog', form: 'catalog', update: true, entries: [] }],
   'hiding the skills pack retires its published catalog too')
+  resetConfig()
+}
+
+// 26. Standard Agent Teams mode owns the collaboration tools. With Team off
+// the mounted subagent tools are hidden, their calls are guarded, and the
+// separate team prompt is empty; enabling the root mode reveals the tools and
+// the prompt together, and disabling it restores the masks.
+{
+  resetConfig()
+  const h = await boot({ tools: ['bash', 'web_search', ...TEAM_DIRECT_TOOLS] })
+  h.handlers.get('agent/created')({ agent: h.agent, source: 'startup' })
+  assert.deepEqual(h.restrictions[0].filter, {
+    deny: ['bash', 'web_search', ...TEAM_DIRECT_TOOLS],
+  })
+  assert.equal(h.variables.get('chat_team_guidance')({ agent: h.agent }), '')
+  const guard = h.handlers.get('tools/pre-execute')
+  const denied = await guard({ agent: h.agent, name: 'subagent' }, async () => ({ kind: 'allow' }))
+  assert.equal(denied.kind, 'deny')
+  assert.match(denied.reason, /智能体团队协作/u)
+
+  h.setTeam(true)
+  assert.deepEqual(h.restrictions.at(-1).filter, { deny: ['bash', 'web_search'] })
+  assert.equal(
+    h.variables.get('chat_team_guidance')({ agent: h.agent }),
+    teamPrompt.CHAT_TEAM_GUIDANCE,
+  )
+  const allowed = await guard({ agent: h.agent, name: 'subagent' }, async () => ({ kind: 'allow' }))
+  assert.equal(allowed.kind, 'allow')
+
+  h.setTeam(false)
+  assert.deepEqual(h.restrictions.at(-1).filter, {
+    deny: ['bash', 'web_search', ...TEAM_DIRECT_TOOLS],
+  })
+  assert.equal(h.variables.get('chat_team_guidance')({ agent: h.agent }), '')
+}
+
+// 26b. A root Session that starts with Team mode on gets the collaboration
+// tools and prompt without a toggle event, and the prompt stays independent of
+// the custom-tool guidance variable.
+{
+  resetConfig()
+  const h = await boot({
+    tools: ['bash', 'web_search', WOLFRAM_EVALUATOR, ...TEAM_DIRECT_TOOLS],
+    team: true,
+  })
+  h.handlers.get('agent/created')({ agent: h.agent, source: 'startup' })
+  assert.deepEqual(h.restrictions[0].filter, {
+    deny: ['bash', 'web_search', WOLFRAM_EVALUATOR],
+  })
+  assert.equal(
+    h.variables.get('chat_team_guidance')({ agent: h.agent }),
+    teamPrompt.CHAT_TEAM_GUIDANCE,
+  )
+  const enabled = h.runCommand('chat-tools', ' wolfram on')
+  assert.equal(enabled.kind, 'success')
+  assert.deepEqual(h.restrictions.at(-1).filter, { deny: ['bash', 'web_search'] })
+  assert.match(h.variables.get('chat_tool_guidance')({ agent: h.agent }), /Wolfram 工具/u)
+  assert.doesNotMatch(h.variables.get('chat_tool_guidance')({ agent: h.agent }), /协作机制与团队职责/u)
+  assert.match(h.variables.get('chat_team_guidance')({ agent: h.agent }), /协作机制与团队职责/u)
+  assert.doesNotMatch(h.variables.get('chat_team_guidance')({ agent: h.agent }), /Wolfram 工具/u)
+  resetConfig()
+}
+
+// 26c. Without the Host Team service, Chat still loads but the collaboration
+// tools stay hidden and both the guard and prompt degrade safely.
+{
+  resetConfig()
+  const h = await boot({
+    tools: ['bash', 'web_search', ...TEAM_DIRECT_TOOLS],
+    agentTeamsAvailable: false,
+  })
+  h.handlers.get('agent/created')({ agent: h.agent, source: 'startup' })
+  assert.deepEqual(h.restrictions[0].filter, {
+    deny: ['bash', 'web_search', ...TEAM_DIRECT_TOOLS],
+  })
+  assert.equal(h.variables.get('chat_team_guidance')({ agent: h.agent }), '')
+  const guard = h.handlers.get('tools/pre-execute')
+  const denied = await guard({ agent: h.agent, name: 'send_message' }, async () => ({ kind: 'allow' }))
+  assert.equal(denied.kind, 'deny')
+}
+
+// 27. Legacy configs that already listed a Host collaboration tool are cleaned
+// on read: unrelated packs survive, the reserved entry is reported, and a pack
+// that only claimed reserved tools (or a reserved prefix) is dropped.
+{
+  resetConfig()
+  const path = configModule.resolveConfigPath()
+  writeFileSync(path, JSON.stringify({
+    version: 1,
+    tools: [
+      ...configModule.defaultConfig().tools,
+      { id: 'keep', label: 'Keep', icon: 'default', tools: [TEST_TOOL, 'team_task_create'], guidance: '' },
+      { id: 'drop', label: 'Drop', icon: 'default', tools: ['send_message'] },
+      { id: 'prefix', label: 'Prefix', icon: 'default', prefix: 'subagent' },
+    ],
+  }, null, 2), 'utf8')
+  configModule.invalidateConfigCache()
+  const snapshot = configModule.getToolsConfig()
+  assert.equal(snapshot.error, null)
+  assert.equal(snapshot.config.tools.length, 2, 'Wolfram and the unrelated pack survive')
+  const kept = snapshot.config.tools.find(pack => pack.id === 'keep')
+  assert.deepEqual(kept.tools, [TEST_TOOL])
+  assert.equal(snapshot.config.tools.some(pack => pack.id === 'drop' || pack.id === 'prefix'), false)
+  assert.match(snapshot.notice, /team_task_create/u)
+  assert.match(snapshot.notice, /drop/u)
+  assert.match(snapshot.notice, /prefix/u)
   resetConfig()
 }
 
