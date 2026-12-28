@@ -39,7 +39,7 @@
 
 import { randomUUID } from 'node:crypto';
 import {
-  ALWAYS_INJECTED_TOOL_NAMES,
+  ALWAYS_REJECTED_TOOL_NAMES,
   SKILL_TOOL_NAME,
   WOLFRAM_PACK_ID,
   getToolsConfig,
@@ -77,8 +77,8 @@ const TIMELINE_PRIORITY_SOURCE = 'timeline-priority';
 const SKILL_CATALOG_SOURCE = 'skill-catalog';
 
 /**
- * The preset-scope host registry that keeps Host-injected, chat-irrelevant
- * tools out of this preset's tool view.
+ * The preset-scope host registry that keeps the always-rejected tools out of
+ * this preset's tool view.
  *
  * `ToolsService.selectRoot(scope)` selects the nearest host registry along
  * the scope chain, so registering this object with `ctx.tools.setHosts()`
@@ -88,7 +88,7 @@ const SKILL_CATALOG_SOURCE = 'skill-catalog';
  */
 function createChatHostFilter() {
   let view;
-  const filtered = new Set(ALWAYS_INJECTED_TOOL_NAMES);
+  const filtered = new Set(ALWAYS_REJECTED_TOOL_NAMES);
   return {
     register() {
       throw new Error('chat-mode: the chat host filter does not own tools');
@@ -444,11 +444,11 @@ export async function apply(ctx) {
     }
   };
 
-  // Filter Host-injected tools that do not belong to chat for the whole preset
-  // scope. `setHosts()` is the public scope-selecting seam; the alternative
-  // would mutate ToolsService's private layers. Install it before any Agent
-  // can assemble its tool list. A conflicting host registry is left alone so
-  // the rest of chat mode still loads and the failure stays visible.
+  // Filter the always-rejected tools for the whole preset scope. `setHosts()`
+  // is the public scope-selecting seam; the alternative would mutate
+  // ToolsService's private layers. Install it before any Agent can assemble
+  // its tool list. A conflicting host registry is left alone so the rest of
+  // chat mode still loads and the failure stays visible.
   try {
     ctx.tools.setHosts(createChatHostFilter());
   } catch (error) {

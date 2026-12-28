@@ -628,17 +628,17 @@ const TEST_TOOL = 'team_task_create'
   resetConfig()
 }
 
-// 17. Host-provided tools that the chat composition always injects are never
-// configurable: the settings page candidate list hides them and the config
-// validator rejects a hand-edited entry.
+// 17. Tools in the always-rejected list are never configurable: the settings
+// page candidate list hides them and the config validator rejects a
+// hand-edited entry.
 {
-  for (const name of configModule.ALWAYS_INJECTED_TOOL_NAMES) {
+  for (const name of configModule.ALWAYS_REJECTED_TOOL_NAMES) {
     const rejected = configModule.normalizeConfig({
       version: 1,
       tools: [{ id: 'pack-host', label: `Host ${name}`, icon: 'default', tools: [name] }],
     })
     assert.equal(rejected.ok, false, `${name} must be rejected`)
-    assert.match(configModule.errorText(rejected.errors), /始终注入/u)
+    assert.match(configModule.errorText(rejected.errors), /始终排除/u)
   }
 }
 
@@ -829,12 +829,12 @@ const TEST_TOOL = 'team_task_create'
   resetConfig()
 }
 
-// 22. The preset-scope host filter removes every Host-injected tool that chat
-// does not use, from both `get()` and `getAll()` view of a scoped request. The
-// unscoped discovery view (used to find configurable pack tools) stays intact.
+// 22. The preset-scope host filter removes every always-rejected tool from
+// both `get()` and `getAll()` view of a scoped request. The unscoped discovery
+// view (used to find configurable pack tools) stays intact.
 {
   resetConfig()
-  const blocked = [...configModule.ALWAYS_INJECTED_TOOL_NAMES]
+  const blocked = [...configModule.ALWAYS_REJECTED_TOOL_NAMES]
   for (const name of [
     'cua_run_code',
     'timeline_tree',

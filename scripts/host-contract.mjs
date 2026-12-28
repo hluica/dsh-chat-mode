@@ -227,8 +227,8 @@ export async function probeHost({ root, patchId, check }) {
     check('candidates name the configured pack', candidatePayload.result.tools
       .find(tool => tool.name.startsWith('mcp__WolframLanguage__'))?.configuredBy === 'Wolfram', candidates.body);
     check('candidates include configurable host-level tools', candidateNames.includes('team_task_create'), candidates.body);
-    const alwaysInjected = [...config.ALWAYS_INJECTED_TOOL_NAMES];
-    check('candidates exclude always-injected host tools', alwaysInjected.every(name => !candidateNames.includes(name)), candidates.body);
+    const alwaysRejected = [...config.ALWAYS_REJECTED_TOOL_NAMES];
+    check('candidates exclude always-rejected tools', alwaysRejected.every(name => !candidateNames.includes(name)), candidates.body);
     check('candidates mark configured tools', candidatePayload.result.tools
       .find(tool => tool.name === 'team_task_create')?.configured === false, candidates.body);
 

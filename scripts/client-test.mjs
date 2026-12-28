@@ -158,7 +158,7 @@ assert.equal(dictionary.chatMode.zh['settings.skillsToggle'], '本工具包存�
 assert.ok(dictionary.chatMode.en['settings.skillsToggle'], 'en skills toggle label registered')
 assert.ok(dictionary.chatMode.zh['settings.skillsHint'], 'zh skills toggle hint registered')
 assert.ok(dictionary.chatMode.zh['settings.addSkillsHint'], 'zh add-form skills hint registered')
-assert.match(dictionary.chatMode.zh['settings.builtinNote'], /部分 Host 注入工具已被静默过滤，将始终不可用/u)
+assert.match(dictionary.chatMode.zh['settings.builtinNote'], /部分始终排除的工具已被静默过滤，将始终不可用/u)
 assert.match(dictionary.chatMode.en['settings.builtinNote'], /silently filtered out and will always be unavailable/u)
 assert.equal(styles.length, 1, 'style element injected')
 

@@ -90,15 +90,15 @@ export const BUILTIN_TOOL_NAMES = Object.freeze([
 ]);
 
 /**
- * Host-provided tools that the chat preset always filters out of its
- * model-facing tool list (`preset.js` installs the preset-scope host filter).
- * They cannot be gated or configured by a pack, so they are permanently
- * excluded from the settings page's candidate list and rejected by
- * configuration validation. CUA's per-Agent program entry and Timeline's
- * global tools are included because they are injected whenever those Host
- * plugins are enabled, independently of chat's own composition.
+ * Tools that the chat preset always rejects from its model-facing tool view
+ * (`preset.js` installs the preset-scope host filter). They are provided by
+ * Host plugins, cannot be gated or configured by a pack, and are therefore
+ * permanently excluded from the settings page's candidate list and rejected
+ * by configuration validation. CUA's per-Agent program entry and Timeline's
+ * global tools are included because they become registered whenever those
+ * Host plugins are enabled, independently of chat's own composition.
  */
-export const ALWAYS_INJECTED_TOOL_NAMES = Object.freeze([
+export const ALWAYS_REJECTED_TOOL_NAMES = Object.freeze([
   'cua_run_code',
   'timeline_tree',
   'timeline_tasks',
@@ -112,7 +112,7 @@ export const ALWAYS_INJECTED_TOOL_NAMES = Object.freeze([
 ]);
 
 const BUILTIN_TOOL_SET = new Set(BUILTIN_TOOL_NAMES);
-const ALWAYS_INJECTED_TOOL_SET = new Set(ALWAYS_INJECTED_TOOL_NAMES);
+const ALWAYS_REJECTED_TOOL_SET = new Set(ALWAYS_REJECTED_TOOL_NAMES);
 
 /** Pack ids reserved by the built-in packs and the default Wolfram pack. */
 export const RESERVED_PACK_IDS = Object.freeze(['shell', 'search', WOLFRAM_PACK_ID]);
@@ -318,8 +318,8 @@ function normalizePack(raw, index, state) {
         state.errors.push({ path: `${base}.tools`, message: `"${name}" 是内置工具，不能配置` });
         return;
       }
-      if (ALWAYS_INJECTED_TOOL_SET.has(name)) {
-        state.errors.push({ path: `${base}.tools`, message: `"${name}" 是 Host 始终注入的工具，不能配置` });
+      if (ALWAYS_REJECTED_TOOL_SET.has(name)) {
+        state.errors.push({ path: `${base}.tools`, message: `"${name}" 是 Chat 模式始终排除的工具，不能配置` });
         return;
       }
       if (!names.includes(name)) names.push(name);
@@ -567,8 +567,8 @@ export function appendToolPack(config, input) {
         errors.push({ path: 'tools', message: `"${name}" 是内置工具，不能配置` });
         continue;
       }
-      if (ALWAYS_INJECTED_TOOL_SET.has(name)) {
-        errors.push({ path: 'tools', message: `"${name}" 是 Host 始终注入的工具，不能配置` });
+      if (ALWAYS_REJECTED_TOOL_SET.has(name)) {
+        errors.push({ path: 'tools', message: `"${name}" 是 Chat 模式始终排除的工具，不能配置` });
         continue;
       }
       if (!names.includes(name)) names.push(name);
