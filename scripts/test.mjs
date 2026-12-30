@@ -71,7 +71,7 @@ function harness(options = {}) {
 
   const session = {
     id: 's1',
-    header: { agentPreset: 'chat' },
+    header: { agentPreset: 'chat-custom' },
     get seq() { return nextSeq },
     surface: { get nodes() { return surfaceNodes } },
     append(type, data) {
@@ -415,7 +415,7 @@ const TEST_TOOL = 'team_task_create'
   assert.equal(h.restrictions.length, 0, 'no restriction before the switch')
   h.handlers.get('session/event')(
     h.session,
-    { type: 'agent-preset/selected', data: { agentPreset: 'chat' } },
+    { type: 'agent-preset/selected', data: { agentPreset: 'chat-custom' } },
   )
   assert.equal(h.restrictions.length, 1, 'switch should apply the restriction')
   assert.deepEqual(h.restrictions[0].filter, { deny: ['bash', 'web_search'] })

@@ -2,7 +2,7 @@
  * Host half of the chat-mode bundle.
  *
  * It exists for four early, session-level duties that must happen before the
- * first prompt resolves its tool set and before the chat preset plugin has an
+ * first prompt resolves its tool set and before the `chat-custom` preset plugin has an
  * Agent to work with:
  *
  * - pin a fresh Chat session to `read-only` as soon as the session exists, so
@@ -339,7 +339,7 @@ async function serveApi(ctx, req, res, peer) {
  * which may carry a session header written before the switch.
  */
 function pin(ctx, session, bySelection = false) {
-  if (!bySelection && session.header.agentPreset !== 'chat') return;
+  if (!bySelection && session.header.agentPreset !== 'chat-custom') return;
   if (session.header.isSeeded === true) return;
   try {
     if (ctx.permissionPresets.current(session) === 'read-only') return;
@@ -407,7 +407,7 @@ export function apply(ctx) {
   });
   ctx.on('session/event', (session, event) => {
     if (event.type !== 'agent-preset/selected') return;
-    if (event.data?.agentPreset !== 'chat') return;
+    if (event.data?.agentPreset !== 'chat-custom') return;
     // Appending inside a session/event notification would reenter the append
     // publication; defer to the next microtask.
     queueMicrotask(() => pin(ctx, session, true));

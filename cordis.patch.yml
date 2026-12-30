@@ -4,11 +4,11 @@
 - insert:
     - id: dsh-chat-mode
       name: '@local/dsh-chat-mode'
-    - id: preset-chat
+    - id: preset-chat-custom
       name: '@deepseek-ai/dsh-agent-preset'
       config:
-        id: chat
-        name: Chat
+        id: chat-custom
+        name: 自定义 Chat 模式
         description: 以纯对话为主；只在用户明确要求时读取文件，Shell 命令与联网搜索按需启用。
         order: 5
         plugins:

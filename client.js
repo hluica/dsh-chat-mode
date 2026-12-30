@@ -2,7 +2,7 @@
  * Browser half of chat mode.
  *
  * It adds two compact dropdowns to the composer tool row for sessions that
- * selected the `chat` Agent preset:
+ * selected the `chat-custom` Agent preset:
  *
  * - Permission: read-only / workspace-write (single select). The Agent-scoped
  *   `/permission` command in `preset.js` is the authority; the shipped
@@ -49,7 +49,7 @@ window.__ModuleLoader__.load({
     const NS = 'chatMode'
 
     /** Agent-preset id that marks a chat session (composer seats and inline hint). */
-    const CHAT_PRESET = 'chat'
+    const CHAT_PRESET = 'chat-custom'
 
     /** Owner-only Host route polled by the composer and used by settings. */
     const API = '/dsh-chat-mode/api'

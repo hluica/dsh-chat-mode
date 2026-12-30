@@ -1,7 +1,7 @@
 /**
  * Preset-scope half of chat mode.
  *
- * Mounted only by sessions that select the `chat` Agent preset. It owns:
+ * Mounted only by sessions that select the `chat-custom` Agent preset. It owns:
  *
  * - the `chatMode` session projection (`{ shell, webSearch, custom }`), folded
  *   from the known `command/run` + `command/done` events of the preset-scoped
@@ -19,7 +19,7 @@
  * - the preset-scoped `/chat-tools` command that toggles the packs;
  * - `tools.restrict()` masks that hide disabled packs from the model, plus a
  *   `tools/pre-execute` guard for batches resolved before a toggle;
- * - the shared `skill` loader gate: the chat preset mounts `tool-skill`, and
+ * - the shared `skill` loader gate: the `chat-custom` preset mounts `tool-skill`, and
  *   the tool stays hidden until a custom pack that declares `skills: true` is
  *   enabled. DSH 0.3's `tool-skill` publishes its catalog for every Agent in
  *   its registration scope regardless of a `skill` restriction, so a
@@ -83,7 +83,7 @@ const SKILL_CATALOG_SOURCE = 'skill-catalog';
  * `ToolsService.selectRoot(scope)` selects the nearest host registry along
  * the scope chain, so registering this object with `ctx.tools.setHosts()`
  * from the preset plugin hides the names for every Agent composed under this
- * chat preset generation (and for no other preset). The registry receives the
+ * `chat-custom` preset generation (and for no other preset). The registry receives the
  * live roots view through `include()`; it never reads `ctx.tools` itself.
  */
 function createChatHostFilter() {
@@ -433,7 +433,7 @@ function describeState(state, packs, availability) {
 /**
  * Chat-mode preset plugin body.
  * @param ctx - preset-scope Cordis context (the preset revision is shared by
- * every session selecting `chat`).
+ * every session selecting `chat-custom`).
  */
 export async function apply(ctx) {
   const warn = (message) => {
@@ -492,7 +492,7 @@ export async function apply(ctx) {
   };
 
   // Per-session restriction bookkeeping; strong refs, cleaned up with the preset
-  // revision so a chat→other→chat switch cannot leak or duplicate a mask.
+  // revision so a `chat-custom`→other→`chat-custom` switch cannot leak or duplicate a mask.
   const agents = new Map();
   ctx.effect(() => () => {
     // Clear the registry before disposing so the synchronous `tools/change`
@@ -743,7 +743,7 @@ export async function apply(ctx) {
   /**
    * Apply the initial state and permission lock for one Agent. The `/permission`
    * command lives in the preset scope (registered once alongside `/chat-tools`)
-   * so a chat→other→chat switch cannot duplicate an Agent-scoped command.
+   * so a `chat-custom`→other→`chat-custom` switch cannot duplicate an Agent-scoped command.
    */
   const initializeAgent = (agent, source) => {
     applyRestrictions(agent, stateOf(agent.session));
@@ -766,7 +766,7 @@ export async function apply(ctx) {
   // before the next `tools.resolve()` and fixes the first turn after a switch.
   ctx.on('session/event', (session, event) => {
     if (event.type !== 'agent-preset/selected') return;
-    if (event.data?.agentPreset !== 'chat') {
+    if (event.data?.agentPreset !== 'chat-custom') {
       // Switching away must not leave a later `tools/change` replaying the
       // Chat restriction onto another preset's Agent.
       clearSession(session);
@@ -787,7 +787,7 @@ export async function apply(ctx) {
   // signal: drop the entry so `tools/change` cannot replay Chat's mask onto the
   // Agent while it lives under the next preset.
   ctx.on('agent-preset/selected', (sessionId, agentPreset) => {
-    if (agentPreset === 'chat') return;
+    if (agentPreset === 'chat-custom') return;
     const agent = ctx.agents.get(sessionId);
     if (agent !== undefined) clearSession(agent.session);
   });
@@ -941,7 +941,7 @@ export async function apply(ctx) {
 
     // Preset-scope `/permission` shadow: available to every Chat Agent, and
     // disposed/re-registered with the preset revision instead of accumulating
-    // Agent-scoped command registrations across a chat→other→chat switch.
+    // Agent-scoped command registrations across a `chat-custom`→other→`chat-custom` switch.
     commandCtx.commands.register({
       name: 'permission',
       description: 'Switch the permission preset (chat mode allows read-only or workspace-write only)',

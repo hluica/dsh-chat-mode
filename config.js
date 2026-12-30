@@ -90,7 +90,7 @@ export const BUILTIN_TOOL_NAMES = Object.freeze([
 ]);
 
 /**
- * Tools that the chat preset always rejects from its model-facing tool view
+ * Tools that the `chat-custom` preset always rejects from its model-facing tool view
  * (`preset.js` installs the preset-scope host filter). They are provided by
  * Host plugins, cannot be gated or configured by a pack, and are therefore
  * permanently excluded from the settings page's candidate list and rejected

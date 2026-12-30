@@ -124,7 +124,7 @@ globalThis.document = {
   body: { dataset: {} },
 }
 
-listState.byId.s1 = { projectionValues: { agentPreset: 'chat' } }
+listState.byId.s1 = { projectionValues: { agentPreset: 'chat-custom' } }
 listState.byId.s9 = { projectionValues: { agentPreset: 'standard' } }
 
 module.apply(ctx)
@@ -185,7 +185,7 @@ const commands = []
 
 /** Render one session with the supplied preset and projections. */
 function render({
-  preset = 'chat',
+  preset = 'chat-custom',
   permission = 'read-only',
   tools = { shell: false, webSearch: false, custom: {} },
 } = {}) {
@@ -340,7 +340,7 @@ assert.equal(
 setPreset('s1', 'standard')
 assert.equal(hints().length, 0, 'leaving chat disposes the placeholder entry')
 // Switching another Session to chat registers one for that id.
-setPreset('s9', 'chat')
+setPreset('s9', 'chat-custom')
 assert.equal(hints().length, 1)
 assert.equal(hints()[0].options.select({ sessionId: 's9' }), 's9')
 assert.equal(hints()[0].options.select({ sessionId: 's1' }), null)

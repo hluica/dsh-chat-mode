@@ -44,8 +44,11 @@ export async function probeHost({ root, patchId, check }) {
 
     const patch = readFileSync(join(root, 'cordis.patch.yml'), 'utf8');
     check('patch inserts the Host row', patch.includes('id: dsh-chat-mode') && patch.includes('@local/dsh-chat-mode'));
-    check('patch declares the preset row', patch.includes('id: preset-chat'));
-    check('preset id is chat', /id:\s*chat\b/u.test(patch));
+    check('patch declares the preset row', patch.includes('id: preset-chat-custom'));
+    check('preset id is chat-custom', /id:\s*chat-custom\b/u.test(patch));
+    check('preset display name is 自定义 Chat 模式', patch.includes('name: 自定义 Chat 模式'));
+    check('patch does not reuse the shipped preset row id', !/^\s*- id:\s*preset-chat\s*$/mu.test(patch));
+    check('patch does not reuse the shipped preset id', !/^\s*id:\s*chat\s*$/mu.test(patch));
     check('preset is order 5', /order:\s*5\b/u.test(patch));
     check('preset mounts the package preset half', patch.includes('@local/dsh-chat-mode/preset'));
     check('restricted file tools are off', patch.includes('write: false') && patch.includes('edit: false') && patch.includes('applyPatch: false'));
@@ -356,18 +359,18 @@ export async function probeHost({ root, patchId, check }) {
     // ---- early permission pin --------------------------------------------
 
     const flush = () => new Promise(resolve => queueMicrotask(resolve));
-    const fresh = { header: { agentPreset: 'chat', isSeeded: false } };
+    const fresh = { header: { agentPreset: 'chat-custom', isSeeded: false } };
     handlers.get('session/created')(fresh);
     await flush();
     check('fresh chat session is pinned read-only', calls.length === 1 && calls[0][1] === 'read-only', JSON.stringify(calls));
     calls.length = 0;
-    const seeded = { header: { agentPreset: 'chat', isSeeded: true } };
+    const seeded = { header: { agentPreset: 'chat-custom', isSeeded: true } };
     handlers.get('session/created')(seeded);
     await flush();
     check('seeded chat session is not repinned', calls.length === 0, JSON.stringify(calls));
     calls.length = 0;
     const switched = { header: { agentPreset: 'ptc', isSeeded: false } };
-    handlers.get('session/event')(switched, { type: 'agent-preset/selected', data: { agentPreset: 'chat' } });
+    handlers.get('session/event')(switched, { type: 'agent-preset/selected', data: { agentPreset: 'chat-custom' } });
     await flush();
     check('a blank session switched to chat is pinned read-only', calls.length === 1 && calls[0][1] === 'read-only', JSON.stringify(calls));
     calls.length = 0;

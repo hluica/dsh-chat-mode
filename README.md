@@ -1,8 +1,8 @@
 # @local/dsh-chat-mode
 
-最后实质性修改于Harness版本：0.4.0-rc.1
+最后实质性修改于Harness版本：0.4.0-rc.2
 
-在 DSH 中新增一个以纯对话为主的 Agent 预设 **Chat**（preset id：`chat`）：默认只进行文字对话，文件读取需要用户明确要求；Shell 命令、联网搜索与 Wolfram MCP 工具默认隐藏，由用户在输入框左侧的“工具”菜单中显式启用；权限只允许“仅可查看”和“工作区内修改”，不允许选择“完全权限”。
+在 DSH 中新增一个以纯对话为主的 Agent 预设 **自定义 Chat 模式**（preset id：`chat-custom`；下文简称 Chat 模式）：默认只进行文字对话，文件读取需要用户明确要求；Shell 命令、联网搜索与 Wolfram MCP 工具默认隐藏，由用户在输入框左侧的“工具”菜单中显式启用；权限只允许“仅可查看”和“工作区内修改”，不允许选择“完全权限”。
 
 内置工具之外的工具包是**动态工具包**：Wolfram 是默认包，菜单项只在 `mcp__WolframLanguage__*` 工具存在时出现；其他工具包通过 Settings → **Chat Mode工具配置** 页新增。工具包配置保存在 `~/.dsh/dsh-chat-mode/tools.json`，菜单、模型工具列表与 system prompt 会随配置文件、MCP 注册/移除一起自动更新，无需重启会话。
 
@@ -12,7 +12,7 @@
 
 ### 选择对话模式
 
-新建会话时，在预设选择器中选择 **Chat**（排在 `order: 5`）。该预设的默认行为：
+新建会话时，在预设选择器中选择 **自定义 Chat 模式**（排在 `order: 5`）。该预设的默认行为：
 
 - 不主动读写工作区文件，也不主动执行命令。
 - 普通问答、解释、分析、写作、翻译、头脑风暴直接回答，不为了“确认一下”而读取文件或搜索网络。
@@ -62,7 +62,7 @@ Settings 中新增 **Chat Mode工具配置** 页，固定排在“Agent 预设�
 
 配置文件为 `$DSH_HOME/dsh-chat-mode/tools.json`（默认 `~/.dsh/dsh-chat-mode/tools.json`），也可以直接编辑；文件非法时页面显示错误，插件回退到默认 Wolfram 包。菜单名称与工具列表在创建后不在页面内编辑，需要修改时直接编辑配置文件。
 
-可配置的候选中**永久排除** chat 预设始终排除的 10 个 Host 工具（`ALWAYS_REJECTED_TOOL_NAMES`）：`cua_run_code`、`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`、`list_mcp_resource_templates`、`list_mcp_resources`、`load_workspace_dependencies`、`read_mcp_resource`。它们由 Host 插件按 profile 注入，但不属于对话模式的已有功能；preset 插件在 chat 预设作用域过滤它们，候选列表不显示、配置校验也会拒绝手工加入。（`working_directory` 在 DSH 0.3 已不是工具，不再列入。）
+可配置的候选中**永久排除**本预设始终排除的 10 个 Host 工具（`ALWAYS_REJECTED_TOOL_NAMES`）：`cua_run_code`、`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`、`list_mcp_resource_templates`、`list_mcp_resources`、`load_workspace_dependencies`、`read_mcp_resource`。它们由 Host 插件按 profile 注入，但不属于对话模式的已有功能；preset 插件在 `chat-custom` 预设作用域过滤它们，候选列表不显示、配置校验也会拒绝手工加入。（`working_directory` 在 DSH 0.3 已不是工具，不再列入。）
 
 ### 权限与写入
 
@@ -79,7 +79,7 @@ Settings 中新增 **Chat Mode工具配置** 页，固定排在“Agent 预设�
 `cordis.patch.yml` 插入一个空的 Host 行和一个 `@deepseek-ai/dsh-agent-preset` 声明：
 
 ```text
-preset-chat (id: chat, name: Chat, order: 5)
+preset-chat-custom (id: chat-custom, name: 自定义 Chat 模式, order: 5)
   persona（complete: true, includeRuntimeContext: true）
   time-context
   tool-fs（read/readImage 开启，write/edit/applyPatch 关闭）
@@ -99,12 +99,12 @@ Wolfram 工具**不在 preset 内注册**：它们由 `@local/dsh-wolfram-mcp` �
 
 ### 权限锁定
 
-- Host 半在 `session/created` 后的下一个 microtask 中，对 `header.agentPreset === 'chat'` 且未 seeded 的新会话 pin `read-only`（`session/created` 同步 dispatch 期间 Session 只读，不能直接 append）；这发生在 Agent/首轮请求之前，因此空白新会话界面和首轮请求都看到正确的权限。空白会话被切换到 Chat 时，`agent-preset/selected` 也会触发同样的 pin。
+- Host 半在 `session/created` 后的下一个 microtask 中，对 `header.agentPreset === 'chat-custom'` 且未 seeded 的新会话 pin `read-only`（`session/created` 同步 dispatch 期间 Session 只读，不能直接 append）；这发生在 Agent/首轮请求之前，因此空白新会话界面和首轮请求都看到正确的权限。空白会话被切换到自定义 Chat 模式时，`agent-preset/selected` 也会触发同样的 pin。
 - preset 插件在 `agent/created`（`prepend: true`）时读取 `ctx.permissionPresets.current(session)`：
   - `source === 'startup'`（新会话）→ 固定为 `read-only`；
   - `resume` / `clear` / `compact` → 只保留 `read-only` / `workspace-write`；
   - 如果全局默认被设为完全权限，新 Chat 会话仍会被纠正为 `read-only`。
-- 在 preset 作用域注册同名 `/permission` 命令，shadow 全局命令，只接受两个允许值；该命令随 preset 生命周期释放/重注册，不会在 chat→other→chat 切换时累积 Agent 作用域注册。
+- 在 preset 作用域注册同名 `/permission` 命令，shadow 全局命令，只接受两个允许值；该命令随 preset 生命周期释放/重注册，不会在 `chat-custom`→other→`chat-custom` 切换时累积 Agent 作用域注册。
 - 客户端只在 Chat 会话中显示权限下拉框；shipped 权限 seat 通过 `body[data-dsh-chat-mode="1"] [data-slot="conversation.input.permission"]` 隐藏。
 
 ### 工具按需启用
@@ -112,18 +112,18 @@ Wolfram 工具**不在 preset 内注册**：它们由 `@local/dsh-wolfram-mcp` �
 - `preset.js` 把工具分成两类：
   - **内置包**：shell 与 web_search，写死在 `BUILTIN_PACKS` 中，分别用 `bash`/`pwsh`、`web_search` 发现；
   - **自定义包**：从 `$DSH_HOME/dsh-chat-mode/tools.json` 读取，每个包用 `prefix`（Wolfram）或 `tools`（精确名称列表）声明它负责的工具，并带 `label`、`icon`、可选 `guidance` 与 `hidden`。
-- **始终排除工具固定过滤**：`preset.js` 在 chat 预设作用域调用 `ctx.tools.setHosts(...)` 安装一个过滤用 host registry（`ToolsService.selectRoot(scope)` 会选择 scope 链上最近的 host registry），把 `ALWAYS_REJECTED_TOOL_NAMES` 里的 10 个名字从该预设的 `getAll`/`get` 视图中隐藏，因此模型可见 schema、step declarations 与 execute lookup 一致地看不到它们。该 registry 只被 chat 预设 generation 下的 Agent（含经 `composeFrom` 继承该预设的子 agent）选中，不影响 standard/ptc 等其他预设，也不改动 Host 提供商自身的注册。它借用的是公开的 `setHosts()` 执行主机 seam，见「适用范围与边界」中的冲突说明。
-- **提示与上下文的收口**：chat 的 persona 是 `complete: true`，额外 system prompt section（Timeline planning、CUA guidance、MCP resource servers 等）已被压掉；`preset.js` 另在 `system-prompt/assemble` 中移除 `timeline:state` / `timeline:maintenance` 两个 runtime context，并在 `agent/pre-step` 中过滤 `timeline-priority` 自动消息。`cua_run_code` 的 `ptc-mode` fresh-environment 提醒由 `entry.visible(agent)`（即 `ctx.tools.getAll(agent)`）判定，过滤后自动不再注入。
+- **始终排除工具固定过滤**：`preset.js` 在 `chat-custom` 预设作用域调用 `ctx.tools.setHosts(...)` 安装一个过滤用 host registry（`ToolsService.selectRoot(scope)` 会选择 scope 链上最近的 host registry），把 `ALWAYS_REJECTED_TOOL_NAMES` 里的 10 个名字从该预设的 `getAll`/`get` 视图中隐藏，因此模型可见 schema、step declarations 与 execute lookup 一致地看不到它们。该 registry 只被 `chat-custom` 预设 generation 下的 Agent（含经 `composeFrom` 继承该预设的子 agent）选中，不影响 standard/ptc 等其他预设，也不改动 Host 提供商自身的注册。它借用的是公开的 `setHosts()` 执行主机 seam，见「适用范围与边界」中的冲突说明。
+- **提示与上下文的收口**：该预设的 persona 是 `complete: true`，额外 system prompt section（Timeline planning、CUA guidance、MCP resource servers 等）已被压掉；`preset.js` 另在 `system-prompt/assemble` 中移除 `timeline:state` / `timeline:maintenance` 两个 runtime context，并在 `agent/pre-step` 中过滤 `timeline-priority` 自动消息。`cua_run_code` 的 `ptc-mode` fresh-environment 提醒由 `entry.visible(agent)`（即 `ctx.tools.getAll(agent)`）判定，过滤后自动不再注入。
 - preset 插件在每个 Chat Agent 的 `agent.ctx.tools` 上注册 `restrict({ deny })`：未启用的包整包隐藏；自定义包被隐藏（`hidden: true`）时也同样整包 deny，即使会话此前已勾选。用户启用后 dispose 对应 restriction，下一次 step 的工具 schema 出现。
 - `agent/created` listener 使用 `prepend: true`，尽量早于普通 creation observer；内置包的 `known` 为空时不缓存，并在 `tools/change` 时对已知 Chat Agent 重新应用 restriction，避免“首轮包含、第二轮才移除”。
 - **动态工具包**：`tools/change` 是 unfiltered 的全局注册表通知，MCP 注册/移除工具、其他插件注册工具时都会触发；preset 插件据此重新发现自定义包的工具并更新 deny 列表。Client 半每 3 秒轮询 owner-only 的 `GET /dsh-chat-mode/api/state`，据此显示/隐藏自定义菜单项，无需刷新页面。
 - 工具发现使用 **global view**（`ctx.tools.definitions()`），避免“上一轮自己的 deny 把工具隐藏后误判为不存在”；内置包则使用 Agent view 并缓存首次发现结果。
 - **保存即时生效**：设置页通过 `POST/PATCH /dsh-chat-mode/api/tools` 写入配置文件后，Host 半发出进程内事件 `chat-mode/config-changed`；preset 半清空配置缓存并对已知 Chat Agent 重新执行 `applyRestrictions`，下一轮 prompt assembly 也会读取新的 guidance。配置变化不写入 Session。
-- 对**已存在 Agent 的 preset 切换**，preset 插件的 `session/event` listener 在 `agent-preset/selected` 切到 chat 时立即 `applyRestrictions`，早于下一轮 `tools.resolve`；全局 `agent-preset/selected` 在切走时清理条目，避免 `tools/change` 把 Chat 的 deny 重放到其他 preset。restriction 与 `/permission` 命令随 preset 卸载清理，chat→other→chat 不会重复注册。
+- 对**已存在 Agent 的 preset 切换**，preset 插件的 `session/event` listener 在 `agent-preset/selected` 切到 `chat-custom` 时立即 `applyRestrictions`，早于下一轮 `tools.resolve`；全局 `agent-preset/selected` 在切走时清理条目，避免 `tools/change` 把本预设的 deny 重放到其他 preset。restriction 与 `/permission` 命令随 preset 卸载清理，`chat-custom`→other→`chat-custom` 不会重复注册。
 - `tools/pre-execute` 兜底：如果某个 batch 在 restriction 变化前已解析，调用被关闭或隐藏的工具会得到明确的 deny 文本。
 - **技能（skills）门控**：预设组合挂载 shipped `@deepseek-ai/dsh-tool-skill`；注册表 `@deepseek-ai/dsh-skill` 常驻 host plane，模型侧 consumer 由 preset 拥有。`skill` 工具默认进入 deny 列表：只有存在**已启用且未隐藏**、且配置了 `skills: true` 的自定义包时，才把 `skill` 从 deny 中移除（发现走 Agent view 并缓存首次成功结果，避免自己的 deny 导致后续 reapply 丢失掩码）。**技能目录不能只靠 restriction 门控**：DSH `0.3.0-rc.2` 的 `dsh-tool-skill` 按注册作用域为每个 Agent 发布目录，即使 `skill` 工具被 restrict 隐藏或遮蔽也照常发布（该包 README 的 Known Limitations 明确记录了这一行为）。因此 `preset.js` 的 `agent/pre-step` listener 以 `prepend: true` 注册为最外层 waterfall，在 `next()` 返回后按同一个 `skillsEnabled(state, packs)` 判定过滤 `source.kind === 'skill-catalog'` 的用户消息：未启用声明 skills 的包时丢弃工具包刚发布的目录；启用时保留（目录仍由 `tool-skill` 生成并按全局注册表去重）。关闭、取消 `skills` 声明或隐藏该包后，若会话当前可见目录非空，preset 会追加一条 `update: true, entries: []` 的空目录替换消息，停用旧名；这条替换只出现一次，后续未启用状态下不再注入任何目录。`prepend` 是为了包住先注册的 `tool-skill` listener；普通 listener 会被它在外层重新加回目录。
 - 技能的可用性与工具**可用性**无关：配置了 `skills: true` 的包只要处于启用状态，即使 MCP 暂时不可用，`skill` 也保持可见（便于加载安装/排障类技能）；这与 Wolfram 工具本身“不可用时菜单项不显示”是两条独立判定。
-- `skill` 由 chat 组合预置并归 `BUILTIN_TOOL_NAMES` 保留，不能作为自定义包的 `tools` 项配置；工具包通过 `skills` 字段声明技能能力。
+- `skill` 由 `chat-custom` 预设组合预置并归 `BUILTIN_TOOL_NAMES` 保留，不能作为自定义包的 `tools` 项配置；工具包通过 `skills` 字段声明技能能力。
 - 状态由**已知的** `command/run` + `command/done` 事件和 `chatMode` 会话投影持久化：`/chat-tools` 成功执行时，投影根据命令参数折叠出 `{ shell, webSearch, custom }`，resume/fork 后恢复；**不写任何插件自定义会话事件**（未知事件类型无法通过 `Session.append()` 带 `ignorable` 标记，会导致会话无法重开）。projection `stateVersion` 为 3。
 - 注意：agent loop 在 `agent/pre-step` **之前**就 resolve 工具集，因此 pre-step reapply 只影响后续 step；首轮的正确性依靠 Host 提前 pin、`agent/created` prepend 与 `tools/change` 重试。
 
@@ -142,8 +142,8 @@ Wolfram 工具**不在 preset 内注册**：它们由 `@local/dsh-wolfram-mcp` �
 
 ### 客户端控件
 
-- 在 `conversation.input.left` 注册 `chat-mode-controls`，只在 `agentPreset === 'chat'` 时渲染。
-- 在 `conversation.input.placeholder`（0.3 的链式槽）按会话注册空态提示：`agentPreset === 'chat'` 且草稿为空时显示“开始或继续对话。工作区默认只读、工具默认全部禁用，需手动开启。”。selector 只比较闭包中的固定 `sessionId`（纯函数）；预设切换靠增删注册条目推进该 slot 的版本，占位区域据此重渲染。
+- 在 `conversation.input.left` 注册 `chat-mode-controls`，只在 `agentPreset === 'chat-custom'` 时渲染。
+- 在 `conversation.input.placeholder`（0.3 的链式槽）按会话注册空态提示：`agentPreset === 'chat-custom'` 且草稿为空时显示“开始或继续对话。工作区默认只读、工具默认全部禁用，需手动开启。”。selector 只比较闭包中的固定 `sessionId`（纯函数）；预设切换靠增删注册条目推进该 slot 的版本，占位区域据此重渲染。
 - 使用 shipped `Menu` 组件与主题 token，弹出层 portal 到 body，避免 composer 裁剪。
 - 工具菜单使用 `Menu` 的 `selectedIds` + `selection: 'check'` 多选模式；item 点击只回调 `onSelect`，父组件保持 `open`，因此可以连续勾选。`BUILTIN_TOOL_ITEMS` 固定提供 `shell` / `search`；自定义项来自 Host `GET /dsh-chat-mode/api/state` 的 `custom` 数组，按 `available` 过滤。图标映射为 `{ wolfram: WolframMcpIcon, default: ToolsIcon }`，未知值回退默认图标；Wolfram 图标从 `@local/dsh-wolfram-mcp/client.js` 复制，不新增 `dsh.client.inject` 依赖。
 - 工具状态使用乐观 `pendingTools`：勾选立即更新 check 标记与触发器标签，等 `chatMode` 投影追上后清除；命令失败时回滚。**可用性不参与乐观更新**——它只来自 Host 接口的轮询结果，避免点击刚出现的自定义项时因 pending 更新而闪烁消失。
@@ -189,7 +189,7 @@ plugin_manager install_bundle
   target: /Users/hanluica/Documents/deepseek-harness/local-plugins/dsh-chat-mode
 ```
 
-安装后 `preset-chat` 应处于 active；新建会话才使用新预设。客户端半可能需要刷新页面；如果插件管理器提示需要重启，按提示重启 DSH。
+安装后 `preset-chat-custom` 应处于 active；新建会话才使用新预设。客户端半可能需要刷新页面；如果插件管理器提示需要重启，按提示重启 DSH。
 
 ## 适用范围与边界
 
@@ -200,8 +200,9 @@ plugin_manager install_bundle
 - **CSS 隐藏 shipped 权限控件**：依赖 renderer 的 `data-slot` 锚点；如果未来版本重命名该锚点，控件会重新出现，但 Host 端仍然拒绝完全权限。
 - **preset 不是安全沙箱**：DSH 文档明确 presets 可以执行 Host 代码。这里的权限锁是功能/策略层，不是安全边界；真正的文件限制来自 sandbox policy 与 approval。
 - **支持在空白会话中切换到 Chat**：`agent-preset/selected` 事件会在下一轮前应用工具 restriction；`/permission` 与 restriction 随 preset 生命周期释放/重注册。已开始（有 turn）的会话仍受 DSH 的 blank-session 限制，不能切换。
-- **Host 级工具部分可配置**：例如 `team_task_*` 等 Host 工具在设置页候选列表中，可以加入自定义包并由 Chat 门控；但被 chat 预设始终排除的 10 个 Host 工具（`cua_run_code`、`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`、`list_mcp_resource_templates`、`list_mcp_resources`、`load_workspace_dependencies`、`read_mcp_resource`）不在此列：它们由预设级 host registry 过滤，永不进入模型工具列表，也不能配置成自定义包。内置工具（read/read_image/glob/grep/web_fetch/ask_user_question、Shell 命令、web_search）同样不在此列。
-- **`setHosts()` 与 Execution Host 互斥**：`ctx.tools.setHosts()` 每个 scope 只能安装一个 host registry。当前 desktop profile 没有启用 `@deepseek-ai/dsh-tool-exec-host`，chat 预设作用域也没有其他 host；如果以后同时启用 Execution Host，它在根作用域安装的 host 会被更近的 chat 预设 host 遮住，chat 会话将失去 exec-host 的 `resolveHost` 重写（同一 preset 作用域另装 host 则直接抛错，本插件会 warn 并继续加载其余门控）。启用 Execution Host 前需要重新评估这一过滤。
+- **历史 `chat` 会话不迁移**：会话日志会记录预设 id，本插件的预设 id 曾为 `chat`；本版起改为 `chat-custom`。旧 `chat` 会话不会被迁移，在本机 DSH 上会按同名出厂 `chat` 定义（显示为“聊天模式 / Chat mode”）恢复，系统提示词与工具随之变为出厂实现；在未内置 `chat` 的 DSH 版本上打开会因缺少定义而失败。升级后请为自定义 Chat 模式新建会话。
+- **Host 级工具部分可配置**：例如 `team_task_*` 等 Host 工具在设置页候选列表中，可以加入自定义包并由本预设门控；但被本插件预设始终排除的 10 个 Host 工具（`cua_run_code`、`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`、`list_mcp_resource_templates`、`list_mcp_resources`、`load_workspace_dependencies`、`read_mcp_resource`）不在此列：它们由预设级 host registry 过滤，永不进入模型工具列表，也不能配置成自定义包。内置工具（read/read_image/glob/grep/web_fetch/ask_user_question、Shell 命令、web_search）同样不在此列。
+- **`setHosts()` 与 Execution Host 互斥**：`ctx.tools.setHosts()` 每个 scope 只能安装一个 host registry。当前 desktop profile 没有启用 `@deepseek-ai/dsh-tool-exec-host`，`chat-custom` 预设作用域也没有其他 host；如果以后同时启用 Execution Host，它在根作用域安装的 host 会被更近的 `chat-custom` 预设 host 遮住，`chat-custom` 会话将失去 exec-host 的 `resolveHost` 重写（同一 preset 作用域另装 host 则直接抛错，本插件会 warn 并继续加载其余门控）。启用 Execution Host 前需要重新评估这一过滤。
 - **设置页不提供删除**：隐藏只会从“工具”菜单移除菜单项并暂停其工具与提示词，配置仍保留；需要彻底移除时直接编辑配置文件。菜单名称、工具列表和图标在创建后不在页面内编辑；`skills` 开关、guidance 与隐藏状态可以修改。
 - **新包默认关闭**：保存后包立即进入 deny 列表并出现在菜单中，需要用户在“工具”菜单启用；这与现有 Wolfram 行为一致。
 - **图标只支持 `wolfram` / `default`**：配置文件的 `icon` 值只映射到插件内的两个渲染器；未知值回退默认图标，不执行配置中的任意代码。
@@ -214,16 +215,16 @@ plugin_manager install_bundle
 
 ## 故障排查
 
-**预设列表里没有 Chat**
+**预设列表里没有“自定义 Chat 模式”**
 
 - `plugin_manager list_bundles` 确认 `@local/dsh-chat-mode` 已安装。
-- `plugin_manager list_plugins` 搜索 `preset-chat`，确认 `enabled: true`、`fiberPhase: active`。
-- 检查 `cordis.patch.yml` 的 `id: preset-chat` 与 `config.id: chat`；改完重新安装/重载。
+- `plugin_manager list_plugins` 搜索 `preset-chat-custom`，确认 `enabled: true`、`fiberPhase: active`。
+- 检查 `cordis.patch.yml` 的 `id: preset-chat-custom` 与 `config.id: chat-custom`；改完重新安装/重载。
 - 新建会话才使用新预设；已有会话保留其原组合。
 
 **输入框左侧没有权限/工具菜单**
 
-- 确认当前会话的 preset 是 `chat`（会话头的预设标签）。
+- 确认当前会话的 preset 是 `chat-custom`（会话头的预设标签）。
 - 刷新页面；客户端半是浏览器模块，安装后需要重新加载。
 - 浏览器控制台若提示 `@local/dsh-chat-mode` 模块加载失败，检查 `client.js` 是否可解析、`dsh.client.inject` 是否列出了 `@deepseek-ai/dsh-client-ui-primitives` 等包。
 - 非 Chat 会话不显示该控件；这是设计行为。
@@ -261,7 +262,7 @@ plugin_manager install_bundle
 **guidance 没有进入系统提示词**
 
 - 该包的 guidance 为空、包被隐藏、未勾选或没有可用工具时不会注入。
-- 设置页“提交”后下一轮 prompt assembly 才读取新值；检查 `chat_tool_guidance` 变量是否由 preset 半注册（`plugin_manager list_plugins` 中 `preset-chat` 为 active）。
+- 设置页“提交”后下一轮 prompt assembly 才读取新值；检查 `chat_tool_guidance` 变量是否由 preset 半注册（`plugin_manager list_plugins` 中 `preset-chat-custom` 为 active）。
 - 编辑 guidance 后没有提交：页面会显示“有未提交的更改”；点击“提交”或“放弃更改”。
 
 **配置文件错误 / 页面提示“配置文件错误”**
@@ -273,13 +274,13 @@ plugin_manager install_bundle
 **已勾选 Wolfram，但 system prompt 没有 Wolfram 规则**
 
 - 规则只在“Wolfram 包未隐藏、工具存在且本会话已勾选”时注入；MCP 掉线、包被隐藏或未勾选时为正常行为。
-- 规则是 prompt 变量 `chat_tool_guidance` 的一部分：preset 插件注册真实值，Host 半注册空 fallback。设置页编辑后需要点击“提交”；若刷新后仍缺失，确认 preset 插件已加载（`plugin_manager list_plugins` 中 `preset-chat` 为 active），并重启 DSH。
+- 规则是 prompt 变量 `chat_tool_guidance` 的一部分：preset 插件注册真实值，Host 半注册空 fallback。设置页编辑后需要点击“提交”；若刷新后仍缺失，确认 preset 插件已加载（`plugin_manager list_plugins` 中 `preset-chat-custom` 为 active），并重启 DSH。
 
 **勾选 Wolfram 后没有 `skill` 工具 / 技能目录**
 
 - 确认设置页中 Wolfram 的“本工具包存在相关技能”已勾选（对应 `tools.json` 的 `skills: true`；默认包为 `true`，旧配置缺省时按 `true` 处理；手改为 `false` 后不会出现）。
-- 确认预设组合已挂载 `@deepseek-ai/dsh-tool-skill`（`plugin_manager list_plugins` 中 `preset-chat` 的 composition、或检查 `cordis.patch.yml`）；该行与 preset 半的改动需要重启 DSH。
-- 技能目录是宿主注册表的合并结果：若 `dsh-tool-skill` 未加载或 preset 插件加载失败，`skill` 不会出现。检查 Host 日志中 `preset-chat` 的激活诊断。
+- 确认预设组合已挂载 `@deepseek-ai/dsh-tool-skill`（`plugin_manager list_plugins` 中 `preset-chat-custom` 的 composition、或检查 `cordis.patch.yml`）；该行与 preset 半的改动需要重启 DSH。
+- 技能目录是宿主注册表的合并结果：若 `dsh-tool-skill` 未加载或 preset 插件加载失败，`skill` 不会出现。检查 Host 日志中 `preset-chat-custom` 的激活诊断。
 - 关闭 Wolfram 包后目录会以空目录替换；这是预期行为，不是故障。
 
 **未启用任何声明 `skills: true` 的工具包时，会话里仍出现 skill-catalog**
@@ -296,7 +297,7 @@ plugin_manager install_bundle
 **模型仍按 `~/.dsh/skills/wolfram-*/SKILL.md` 找技能**
 
 - 这是旧 guidance：`tools.json` 中已有的 guidance 不会被插件自动重写（用户可能已手动编辑）。在设置页“提交”新的 Wolfram guidance，或直接编辑文件，改为“调用 `skill` 工具加载 `wolfram-language` 等技能”。
-- 旧版本（`dsh-wolfram-mcp` ≤0.1.1）写入的全局副本不会被本插件清理；chat 未挂 `skill-filesystem`，因此这些目录不参与对话模式的目录。
+- 旧版本（`dsh-wolfram-mcp` ≤0.1.1）写入的全局副本不会被本插件清理；`chat-custom` 预设未挂 `skill-filesystem`，因此这些目录不参与对话模式的目录。
 
 **打开历史 Chat 会话时报 `contains event type "chat-mode/..." unknown ... not marked ignorable`**
 
@@ -335,12 +336,12 @@ plugin_manager install_bundle
 
 | 项目            | 值                                                                             |
 | --------------- | ------------------------------------------------------------------------------ |
-| 插件版本        | `1.10.5`                                                                                                         |
+| 插件版本        | `2.0.0`                                                                                                          |
 | 包名            | `@local/dsh-chat-mode`                                                                                           |
 | Loader entry id | `dsh-chat-mode`                                                                                                  |
 | 目标 DSH        | `engines.dsh: ^0.4.0-rc.1`（`peerDependencies["@deepseek-ai/dsh"]` 同步为同一范围）                              |
-| preset id       | `chat`                                                                                                           |
-| preset 显示名   | `Chat`                                                                                                           |
+| preset id       | `chat-custom`                                                                                                    |
+| preset 显示名   | `自定义 Chat 模式`                                                                                               |
 | preset order    | `5`                                                                                                              |
 | 会话投影 key    | `chatMode`（`{ shell, webSearch, custom }`，stateVersion `3`，由 `/chat-tools` 命令事件折叠）                    |
 | 工具配置文件    | `$DSH_HOME/dsh-chat-mode/tools.json`（默认 `~/.dsh/dsh-chat-mode/tools.json`，schema version `1`）               |
@@ -366,8 +367,8 @@ plugin_manager install_bundle
 ## 命名约定
 
 - 目录/包：`dsh-chat-mode` / `@local/dsh-chat-mode`
-- Loader 行 id：`dsh-chat-mode`；preset 行 id：`preset-chat`
-- preset id：`chat`（小写、稳定，被会话日志记录）
+- Loader 行 id：`dsh-chat-mode`；preset 行 id：`preset-chat-custom`
+- preset id：`chat-custom`（小写、稳定，被会话日志记录）
 
 ---
 
